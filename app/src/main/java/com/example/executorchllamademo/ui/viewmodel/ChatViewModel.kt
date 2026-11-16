@@ -10,6 +10,12 @@ package com.example.executorchllamademo.ui.viewmodel
 import com.example.executorchllamademo.FoodClassifier
 import com.example.executorchllamademo.NutritionProvider
 import com.example.executorchllamademo.NutritionInfo
+import com.example.executorchllamademo.NutritionRepository
+import com.example.executorchllamademo.NutritionEntry
+import android.graphics.BitmapFactory
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import android.app.ActivityManager
@@ -56,10 +62,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application), L
     private val _messages = mutableStateListOf<Message>()
     val messages: List<Message> = _messages
 
+data class PredictionDetail(
+    val label: String,
+    val confidence: Float,
+    val nutrition: NutritionEntry?
+)
+
 data class FoodAnalysisResult(
     val imageUri: Uri,
+    val details: List<PredictionDetail>
+) {
     val predictions: List<FoodClassifier.Prediction>
-)
+        get() = details.map { FoodClassifier.Prediction(it.label, it.confidence) }
+}
 
 var isAnalyzingFood by mutableStateOf(false)
     private set
@@ -70,10 +85,6 @@ var foodAnalysisResult by mutableStateOf<FoodAnalysisResult?>(null)
 var foodAnalysisError by mutableStateOf<String?>(null)
     private set
 
-private val foodExecutor: ExecutorService =
-    Executors.newSingleThreadExecutor()
-
-private var foodClassifier: FoodClassifier? = null
 private var foodAnalysisRequestId = 0
 
     var inputText by mutableStateOf("")
@@ -572,35 +583,35 @@ private var foodAnalysisRequestId = 0
         showMediaSelector = !showMediaSelector
     }
 
-    private fun initFoodClassifierIfNeeded(): FoodClassifier? {
-        if (foodClassifier == null) {
-            try {
-                foodClassifier = FoodClassifier(getApplication())
-            } catch (e: Exception) {
-                Log.e("ChatViewModel", "Error loading FoodClassifier: ${e.message}", e)
-                foodAnalysisError = "Failed to load food classifier: ${e.message}"
-            }
-        }
-        return foodClassifier
-    }
-
     fun analyzeFoodImage(uri: Uri) {
         val requestId = ++foodAnalysisRequestId
         isAnalyzingFood = true
         foodAnalysisError = null
 
-        foodExecutor.execute {
+        viewModelScope.launch(Dispatchers.Default) {
             try {
-                val classifier = initFoodClassifierIfNeeded()
-                if (classifier == null) {
-                    isAnalyzingFood = false
-                    return@execute
+                val bitmap = getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                } ?: throw IllegalArgumentException("Unable to open selected image")
+
+                val predictions = FoodClassifier(getApplication()).use { classifier ->
+                    classifier.classify(bitmap, topK = 3)
                 }
-                val predictions = classifier.classify(uri, topK = 3)
+                bitmap.recycle()
+
+                val nutritionRepo = NutritionRepository(getApplication())
+                val details = predictions.map { prediction ->
+                    PredictionDetail(
+                        label = prediction.label,
+                        confidence = prediction.confidence,
+                        nutrition = nutritionRepo.getNutrition(prediction.label)
+                    )
+                }
+
                 if (requestId == foodAnalysisRequestId) {
-                    foodAnalysisResult = FoodAnalysisResult(uri, predictions)
+                    foodAnalysisResult = FoodAnalysisResult(uri, details)
                     isAnalyzingFood = false
-                    Log.d("ChatViewModel", "Food classification result: ${predictions.map { "${it.label} (${(it.confidence * 100).toInt()}%)" }}")
+                    Log.d("ChatViewModel", "Food classification result: ${details.map { "${it.label} (${(it.confidence * 100).toInt()}%)" }}")
                 }
             } catch (e: Exception) {
                 Log.e("ChatViewModel", "Error analyzing food image: ${e.message}", e)
@@ -846,8 +857,6 @@ private var foodAnalysisRequestId = 0
 
     override fun onCleared() {
         super.onCleared()
-        foodExecutor.shutdown()
-        foodClassifier?.close()
     }
 
     fun dismissModelLoadErrorDialog() {

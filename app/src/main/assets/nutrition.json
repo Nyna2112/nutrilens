@@ -1,0 +1,162 @@
+[
+  {
+    "name": "Chicago-style pizza",
+    "calories": 290,
+    "protein": 12,
+    "carbs": 30,
+    "fat": 14,
+    "portion_g": 150
+  },
+  {
+    "name": "St. Louis-style pizza",
+    "calories": 270,
+    "protein": 11,
+    "carbs": 28,
+    "fat": 13,
+    "portion_g": 140
+  },
+  {
+    "name": "New York-style pizza",
+    "calories": 266,
+    "protein": 11,
+    "carbs": 33,
+    "fat": 10,
+    "portion_g": 120
+  },
+  {
+    "name": "New Haven-style pizza",
+    "calories": 275,
+    "protein": 12,
+    "carbs": 31,
+    "fat": 11,
+    "portion_g": 130
+  },
+  {
+    "name": "California-style pizza",
+    "calories": 250,
+    "protein": 11,
+    "carbs": 29,
+    "fat": 10,
+    "portion_g": 140
+  },
+  {
+    "name": "Pizza bagel",
+    "calories": 260,
+    "protein": 10,
+    "carbs": 32,
+    "fat": 10,
+    "portion_g": 100
+  },
+  {
+    "name": "Detroit-style pizza",
+    "calories": 300,
+    "protein": 13,
+    "carbs": 31,
+    "fat": 15,
+    "portion_g": 150
+  },
+  {
+    "name": "Quad City-style pizza",
+    "calories": 280,
+    "protein": 12,
+    "carbs": 29,
+    "fat": 14,
+    "portion_g": 140
+  },
+  {
+    "name": "Neapolitan pizza",
+    "calories": 240,
+    "protein": 10,
+    "carbs": 32,
+    "fat": 8,
+    "portion_g": 180
+  },
+  {
+    "name": "Samosa",
+    "calories": 262,
+    "protein": 6,
+    "carbs": 31,
+    "fat": 13,
+    "portion_g": 100
+  },
+  {
+    "name": "Hyderabadi biryani",
+    "calories": 170,
+    "protein": 8,
+    "carbs": 22,
+    "fat": 6,
+    "portion_g": 350
+  },
+  {
+    "name": "Fried rice",
+    "calories": 174,
+    "protein": 5,
+    "carbs": 25,
+    "fat": 6,
+    "portion_g": 200
+  },
+  {
+    "name": "American fried rice",
+    "calories": 180,
+    "protein": 5,
+    "carbs": 26,
+    "fat": 7,
+    "portion_g": 200
+  },
+  {
+    "name": "Kimchi fried rice",
+    "calories": 160,
+    "protein": 4,
+    "carbs": 24,
+    "fat": 6,
+    "portion_g": 200
+  },
+  {
+    "name": "Yangzhou fried rice",
+    "calories": 175,
+    "protein": 6,
+    "carbs": 25,
+    "fat": 6,
+    "portion_g": 200
+  },
+  {
+    "name": "Thai fried rice",
+    "calories": 170,
+    "protein": 5,
+    "carbs": 25,
+    "fat": 6,
+    "portion_g": 200
+  },
+  {
+    "name": "Hokkien fried rice",
+    "calories": 185,
+    "protein": 6,
+    "carbs": 26,
+    "fat": 7,
+    "portion_g": 200
+  },
+  {
+    "name": "Idli",
+    "calories": 149,
+    "protein": 5,
+    "carbs": 30,
+    "fat": 1,
+    "portion_g": 100
+  },
+  {
+    "name": "Butter chicken",
+    "calories": 190,
+    "protein": 12,
+    "carbs": 6,
+    "fat": 13,
+    "portion_g": 250
+  },
+  {
+    "name": "Pancake",
+    "calories": 227,
+    "protein": 6,
+    "carbs": 28,
+    "fat": 10,
+    "portion_g": 100
+  }
+]

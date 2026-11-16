@@ -322,7 +322,6 @@ fun MediaPreview(
     foodAnalysisResult: ChatViewModel.FoodAnalysisResult? = null
 ) {
     val appColors = LocalAppColors.current
-    val topPrediction = foodAnalysisResult?.predictions?.firstOrNull()
 
     Column(
         modifier = Modifier
@@ -338,14 +337,29 @@ fun MediaPreview(
                 color = appColors.textOnNavBar.copy(alpha = 0.8f),
                 modifier = Modifier.padding(bottom = 4.dp)
             )
-        } else if (topPrediction != null) {
-            val confidencePct = (topPrediction.confidence * 100).toInt()
-            Text(
-                text = "🥗 Food Detected: ${topPrediction.label.replace('_', ' ')} ($confidencePct%)",
-                fontSize = 12.sp,
-                color = ColorPrimary,
-                modifier = Modifier.padding(bottom = 4.dp)
-            )
+        } else if (foodAnalysisResult?.details?.isNotEmpty() == true) {
+            Column(modifier = Modifier.padding(bottom = 4.dp)) {
+                Text(
+                    text = "🥗 Top Food Predictions:",
+                    fontSize = 12.sp,
+                    color = ColorPrimary
+                )
+                foodAnalysisResult.details.forEach { detail ->
+                    val confidencePct = (detail.confidence * 100).toInt()
+                    val formattedLabel = detail.label.replace('_', ' ')
+                    val nutritionText = if (detail.nutrition != null) {
+                        val n = detail.nutrition
+                        "Per 100g: ${n.calories} kcal, P:${n.protein}g, C:${n.carbs}g, F:${n.fat}g"
+                    } else {
+                        "nutrition data not available"
+                    }
+                    Text(
+                        text = "• $formattedLabel ($confidencePct%) — $nutritionText",
+                        fontSize = 11.sp,
+                        color = appColors.textOnNavBar
+                    )
+                }
+            }
         }
 
         Row(
