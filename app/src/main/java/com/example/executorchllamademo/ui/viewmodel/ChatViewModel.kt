@@ -83,6 +83,7 @@ var foodAnalysisError by mutableStateOf<String?>(null)
     private set
 
 private var foodAnalysisRequestId = 0
+private var waitingForFoodDescription = false
 
     var inputText by mutableStateOf("")
     var isModelReady by mutableStateOf(false)
@@ -713,6 +714,59 @@ private var foodAnalysisRequestId = 0
         if (rawPrompt.isEmpty() && attachedImages.isEmpty()) return
         if (isGenerating) return
 
+        if (waitingForFoodDescription && attachedImages.isEmpty()) {
+            waitingForFoodDescription = false
+            _messages.add(Message(rawPrompt, true, MessageType.TEXT, promptID))
+            inputText = ""
+            promptID++
+
+            if (isModelReady && module != null) {
+                val finalPrompt: String
+                val contextPrompt = "Meal described by user: $rawPrompt. In 2 short sentences, give general healthy-eating advice about it. Do not mention any numbers."
+                Log.d("FoodPrompt", contextPrompt)
+
+                if (currentSettingsFields.modelType == ModelType.LLAVA_1_5) {
+                    finalPrompt = PromptFormat.getLlavaMultimodalUserPrompt()
+                        .replace(PromptFormat.USER_PLACEHOLDER, contextPrompt)
+                } else if (currentSettingsFields.modelType == ModelType.GEMMA_3) {
+                    finalPrompt = PromptFormat.getGemmaMultimodalUserPrompt()
+                        .replace(PromptFormat.USER_PLACEHOLDER, contextPrompt)
+                } else {
+                    finalPrompt = (if (shouldAddSystemPrompt) currentSettingsFields.getFormattedSystemPrompt() else "") +
+                            currentSettingsFields.getFormattedUserPrompt(contextPrompt, thinkMode)
+                }
+                shouldAddSystemPrompt = false
+
+                resultMessage = Message("", false, MessageType.TEXT, promptID)
+                isInThinkingBlock = false
+                _messages.add(resultMessage!!)
+
+                executor.execute {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
+                    ETLogging.getInstance().log("starting runnable generate() for described food response")
+                    isGenerating = true
+
+                    val generateStartTime = System.currentTimeMillis()
+                    module?.generate(finalPrompt, appSettings.maxSeqLen, this, false)
+
+                    val generateDuration = System.currentTimeMillis() - generateStartTime
+                    resultMessage?.let { msg ->
+                        msg.totalGenerationTime = generateDuration
+                        val index = _messages.indexOfLast { it === msg }
+                        if (index >= 0) {
+                            msg.appendText("\n\nThis is general guidance, not medical advice.")
+                            val updated = msg.copy()
+                            _messages[index] = updated
+                            resultMessage = updated
+                        }
+                    }
+                    isGenerating = false
+                    ETLogging.getInstance().log("Inference completed")
+                }
+            }
+            return
+        }
+
         // Add selected images to chat
         for (imageURI in attachedImages) {
             _messages.add(Message(imageURI.toString(), true, MessageType.IMAGE, 0))
@@ -726,6 +780,16 @@ private var foodAnalysisRequestId = 0
         val currentFoodResult = foodAnalysisResult
         val topDetail = currentFoodResult?.details?.firstOrNull()
 
+        if (topDetail != null && topDetail.confidence < 0.25f) {
+            clearImages()
+            showMediaSelector = false
+            promptID++
+            waitingForFoodDescription = true
+            _messages.add(Message("I’m not sure what this food is. Please describe the meal in text, for example ‘rice with chicken curry’, and I’ll give guidance from that.", false, MessageType.TEXT, promptID))
+            promptID++
+            return
+        }
+
         if (topDetail != null) {
             val confPct = (topDetail.confidence * 100).toInt()
             val foodName = topDetail.label.replace('_', ' ')
@@ -735,7 +799,21 @@ private var foodAnalysisRequestId = 0
                 val pProt = String.format(Locale.ROOT, "%.1f", n.protein * n.portionG / 100f)
                 val pCarbs = String.format(Locale.ROOT, "%.1f", n.carbs * n.portionG / 100f)
                 val pFat = String.format(Locale.ROOT, "%.1f", n.fat * n.portionG / 100f)
-                "Detected food: $foodName ($confPct% sure)\nPer 100 g: ${n.calories} kcal, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat.\nTypical portion (${n.portionG} g): $pCal kcal, $pProt g protein, $pCarbs g carbs, $pFat g fat."
+
+                var text = "Detected food: $foodName ($confPct% sure)\nPer 100 g: ${n.calories} kcal, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat"
+                if (n.fiber != null) text += ", ${n.fiber} g fiber"
+                if (n.sugar != null) text += ", ${n.sugar} g sugar"
+                if (n.sodiumMg != null) text += ", ${n.sodiumMg} mg sodium"
+                text += ".\nTypical portion (${n.portionG} g): $pCal kcal, $pProt g protein, $pCarbs g carbs, $pFat g fat"
+
+                val pFiber = n.fiber?.let { String.format(Locale.ROOT, "%.1f", it * n.portionG / 100f) }
+                val pSugar = n.sugar?.let { String.format(Locale.ROOT, "%.1f", it * n.portionG / 100f) }
+                val pSodium = n.sodiumMg?.let { String.format(Locale.ROOT, "%.1f", it * n.portionG / 100f) }
+                if (pFiber != null) text += ", $pFiber g fiber"
+                if (pSugar != null) text += ", $pSugar g sugar"
+                if (pSodium != null) text += ", $pSodium mg sodium"
+                text += "."
+                text
             } else {
                 "Detected food: $foodName ($confPct% sure)\nNutrition data not available for this food"
             }

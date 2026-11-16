@@ -12,15 +12,19 @@ data class NutritionInfo(
     val proteinG: Float,
     val carbsG: Float,
     val fatG: Float,
-    val fiberG: Float = 0f,
-    val sugarG: Float = 0f,
-    val sodiumMg: Float = 0f
+    val fiberG: Float? = null,
+    val sugarG: Float? = null,
+    val sodiumMg: Float? = null
 ) {
     /**
      * Formats the nutrition data as Markdown for chat responses and LLM prompts.
      */
     fun toMarkdown(confidencePct: Int? = null): String {
         val confidenceText = if (confidencePct != null) " (Confidence: $confidencePct%)" else ""
+        val fiberText = fiberG?.let { "${it}g" } ?: "N/A"
+        val sugarText = sugarG?.let { "${it}g" } ?: "N/A"
+        val sodiumText = sodiumMg?.let { "${it.toInt()}mg" } ?: "N/A"
+
         return """
 ### 🥗 Nutritional Analysis for **$foodName**$confidenceText
 
@@ -32,9 +36,9 @@ data class NutritionInfo(
 | **🥩 Protein** | ${proteinG}g |
 | **🌾 Carbohydrates** | ${carbsG}g |
 | **🥑 Total Fat** | ${fatG}g |
-| **🥦 Dietary Fiber** | ${fiberG}g |
-| **🍬 Sugars** | ${sugarG}g |
-| **🧂 Sodium** | ${sodiumMg.toInt()}mg |
+| **🥦 Dietary Fiber** | $fiberText |
+| **🍬 Sugars** | $sugarText |
+| **🧂 Sodium** | $sodiumText |
 
 > *Note: Nutritional values are estimated per average serving.*
         """.trimIndent()

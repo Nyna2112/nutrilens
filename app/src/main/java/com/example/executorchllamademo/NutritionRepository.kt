@@ -9,6 +9,9 @@ data class NutritionEntry(
     val protein: Float,
     val carbs: Float,
     val fat: Float,
+    val fiber: Float? = null,
+    val sugar: Float? = null,
+    val sodiumMg: Float? = null,
     val portionG: Int
 )
 
@@ -31,6 +34,9 @@ class NutritionRepository(context: Context) {
                         protein = obj.optDouble("protein", 0.0).toFloat(),
                         carbs = obj.optDouble("carbs", 0.0).toFloat(),
                         fat = obj.optDouble("fat", 0.0).toFloat(),
+                        fiber = if (obj.has("fiber") && !obj.isNull("fiber")) obj.getDouble("fiber").toFloat() else null,
+                        sugar = if (obj.has("sugar") && !obj.isNull("sugar")) obj.getDouble("sugar").toFloat() else null,
+                        sodiumMg = if (obj.has("sodium_mg") && !obj.isNull("sodium_mg")) obj.getDouble("sodium_mg").toFloat() else null,
                         portionG = obj.getInt("portion_g")
                     )
                 )
