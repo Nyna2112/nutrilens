@@ -12,6 +12,9 @@ import com.example.executorchllamademo.NutritionProvider
 import com.example.executorchllamademo.NutritionInfo
 import com.example.executorchllamademo.NutritionRepository
 import com.example.executorchllamademo.NutritionEntry
+import com.example.executorchllamademo.PredictionDetail
+import com.example.executorchllamademo.FoodPromptBuilder
+import java.util.Locale
 import android.graphics.BitmapFactory
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -61,12 +64,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application), L
 
     private val _messages = mutableStateListOf<Message>()
     val messages: List<Message> = _messages
-
-data class PredictionDetail(
-    val label: String,
-    val confidence: Float,
-    val nutrition: NutritionEntry?
-)
 
 data class FoodAnalysisResult(
     val imageUri: Uri,
@@ -727,20 +724,25 @@ private var foodAnalysisRequestId = 0
 
         // Food nutrition analysis for attached image
         val currentFoodResult = foodAnalysisResult
-        val topPrediction = currentFoodResult?.predictions?.firstOrNull()
+        val topDetail = currentFoodResult?.details?.firstOrNull()
 
-        if (topPrediction != null) {
-            val confidencePct = (topPrediction.confidence * 100).toInt()
-            val nutritionInfo = NutritionProvider.getNutritionForLabel(topPrediction.label)
-            val nutritionMarkdown = nutritionInfo.toMarkdown(confidencePct)
-
-            // Add instant food nutrition card into chat
-            _messages.add(Message(nutritionMarkdown, false, MessageType.TEXT, promptID))
+        if (topDetail != null) {
+            val confPct = (topDetail.confidence * 100).toInt()
+            val foodName = topDetail.label.replace('_', ' ')
+            val nutritionText = if (topDetail.nutrition != null) {
+                val n = topDetail.nutrition
+                val pCal = (n.calories * n.portionG / 100f).toInt()
+                val pProt = String.format(Locale.ROOT, "%.1f", n.protein * n.portionG / 100f)
+                val pCarbs = String.format(Locale.ROOT, "%.1f", n.carbs * n.portionG / 100f)
+                val pFat = String.format(Locale.ROOT, "%.1f", n.fat * n.portionG / 100f)
+                "Detected food: $foodName ($confPct% sure)\nPer 100 g: ${n.calories} kcal, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat.\nTypical portion (${n.portionG} g): $pCal kcal, $pProt g protein, $pCarbs g carbs, $pFat g fat."
+            } else {
+                "Detected food: $foodName ($confPct% sure)\nNutrition data not available for this food"
+            }
+            // Add nutrition card message into chat (built in Kotlin, not from Llama)
+            _messages.add(Message(nutritionText, false, MessageType.TEXT, promptID))
         } else if (attachedImages.isNotEmpty()) {
-            // Fallback for attached image if classifier hasn't completed or returned low confidence
-            val fallbackNutrition = NutritionProvider.getNutritionForLabel("Food Item")
-            val fallbackMarkdown = fallbackNutrition.toMarkdown()
-            _messages.add(Message(fallbackMarkdown, false, MessageType.TEXT, promptID))
+            _messages.add(Message("Nutrition data not available for this food", false, MessageType.TEXT, promptID))
         }
 
         // Clear selected images after adding to chat
@@ -751,12 +753,19 @@ private var foodAnalysisRequestId = 0
         // If LLM module is loaded and ready, also run ExecuTorch LLM inference for rich response
         if (isModelReady && module != null) {
             val finalPrompt: String
-            val contextPrompt = if (topPrediction != null) {
-                val nut = NutritionProvider.getNutritionForLabel(topPrediction.label)
-                "The image contains ${topPrediction.label} (${(topPrediction.confidence * 100).toInt()}% confidence). Nutritional info per serving: ${nut.calories} kcal, ${nut.proteinG}g protein, ${nut.carbsG}g carbs, ${nut.fatG}g fat. User request: $rawPrompt. Please provide helpful dietary and nutrition insights."
+            val contextPrompt = if (topDetail != null) {
+                val label = topDetail.label.replace('_', ' ')
+                if (topDetail.nutrition != null) {
+                    val n = topDetail.nutrition
+                    "Food: $label. Per 100 g: ${n.calories} kcal, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat. In 2 short sentences, say whether this is a healthy choice and why. Do not write any numbers or tables."
+                } else {
+                    "Food: $label. In 2 short sentences, give general advice about this food. Do not write any numbers or tables."
+                }
             } else {
-                rawPrompt
+                rawPrompt.ifEmpty { "Is this a healthy meal?" }
             }
+
+            Log.d("FoodPrompt", contextPrompt)
 
             if (currentSettingsFields.modelType == ModelType.LLAVA_1_5 && attachedImages.isNotEmpty()) {
                 finalPrompt = PromptFormat.getLlavaMultimodalUserPrompt()
@@ -814,6 +823,9 @@ private var foodAnalysisRequestId = 0
                     msg.totalGenerationTime = generateDuration
                     val index = _messages.indexOfLast { it === msg }
                     if (index >= 0) {
+                        if (currentFoodResult != null) {
+                            msg.appendText("\n\nThis is general guidance, not medical advice.")
+                        }
                         val updated = msg.copy()
                         _messages[index] = updated
                         resultMessage = updated
