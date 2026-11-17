@@ -781,7 +781,7 @@ private var waitingForFoodDescription = false
         val currentFoodResult = foodAnalysisResult
         val topDetail = currentFoodResult?.details?.firstOrNull()
 
-        if (topDetail != null && topDetail.confidence < 0.25f) {
+        if (FoodPromptBuilder.needsDescription(topDetail)) {
             clearImages()
             showMediaSelector = false
             promptID++

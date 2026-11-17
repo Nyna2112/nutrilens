@@ -142,7 +142,9 @@ class AssessServer(
                         foodsJson.put(obj)
                     }
 
-                    if (topPrediction == null || topPrediction.confidence < 0.25f) {
+                    val topDetail = topPrediction?.let { PredictionDetail(it.label, it.confidence, topNutrition) }
+
+                    if (FoodPromptBuilder.needsDescription(topDetail)) {
                         val jsonResponse = JSONObject().apply {
                             put("foods", foodsJson)
                             put("nutrition", JSONObject.NULL)
@@ -153,8 +155,7 @@ class AssessServer(
                         return newFixedLengthResponse(Response.Status.OK, "application/json", jsonResponse.toString())
                     }
 
-                    val topDetail = PredictionDetail(topPrediction.label, topPrediction.confidence, topNutrition)
-                    val prompt = FoodPromptBuilder.buildPrompt(topDetail)
+                    val prompt = FoodPromptBuilder.buildPrompt(topDetail!!)
 
                     Log.i("AssessServer", "step: llama started")
                     val rawReply = modelAccessor.generateBlocking(prompt)

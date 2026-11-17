@@ -9,6 +9,16 @@ data class PredictionDetail(
 )
 
 object FoodPromptBuilder {
+    const val LOW_CONFIDENCE_THRESHOLD = 0.40f
+    const val NO_ENTRY_CONFIDENCE_THRESHOLD = 0.60f
+
+    fun needsDescription(topDetail: PredictionDetail?): Boolean {
+        if (topDetail == null) return true
+        if (topDetail.confidence < LOW_CONFIDENCE_THRESHOLD) return true
+        if (topDetail.nutrition == null && topDetail.confidence < NO_ENTRY_CONFIDENCE_THRESHOLD) return true
+        return false
+    }
+
     fun buildPrompt(topDetail: PredictionDetail): String {
         val label = topDetail.label.replace('_', ' ')
         return "Food: $label. Give one short, friendly tip about eating it in a balanced diet, in one sentence. Do not mention calories, fat, sugar, numbers, or whether it is healthy or unhealthy."
