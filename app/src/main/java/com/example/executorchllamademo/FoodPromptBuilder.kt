@@ -1,5 +1,7 @@
 package com.example.executorchllamademo
 
+import java.util.Locale
+
 data class PredictionDetail(
     val label: String,
     val confidence: Float,
@@ -7,52 +9,61 @@ data class PredictionDetail(
 )
 
 object FoodPromptBuilder {
-    fun buildPrompt(
-        details: List<PredictionDetail>,
-        userQuestion: String = "Is this a healthy meal?"
-    ): String {
-        if (details.isEmpty()) {
-            return "You are a nutrition assistant. Write 3 short sentences about this meal. Use only the numbers below. Do not invent numbers.\n" +
-                    "Detected food: Unknown (0% sure)\n" +
-                    "Nutrition data: not available (mention this briefly instead of guessing).\n" +
-                    "Question: ${userQuestion.ifEmpty { "Is this a healthy meal?" }}\n" +
-                    "End with: \"This is general guidance, not medical advice.\""
-        }
+    fun buildPrompt(topDetail: PredictionDetail): String {
+        val label = topDetail.label.replace('_', ' ')
+        return "Food: $label. Give one short, friendly tip about eating it in a balanced diet, in one sentence. Do not mention calories, fat, sugar, numbers, or whether it is healthy or unhealthy."
+    }
 
-        // Always include the top one, and any others with confidence >= 15% (0.15)
-        val filteredDetails = mutableListOf<PredictionDetail>()
-        filteredDetails.add(details.first())
-        for (i in 1 until details.size) {
-            if (details[i].confidence >= 0.15f) {
-                filteredDetails.add(details[i])
+    fun buildVerdict(topDetail: PredictionDetail): String {
+        val foodName = formatFoodName(topDetail.label)
+        val n = topDetail.nutrition ?: return "I don’t have nutrition data for this food."
+
+        val highs = mutableListOf<String>()
+        if (n.calories > 250) highs.add("high in calories")
+        if (n.sugar != null && n.sugar > 15f) highs.add("high in sugar")
+        if (n.fat > 17f) highs.add("high in fat")
+
+        return if (highs.isNotEmpty()) {
+            val highStr = when (highs.size) {
+                1 -> highs[0]
+                2 -> "${highs[0]} and ${highs[1]}"
+                else -> "${highs[0]}, ${highs[1]} and ${highs[2]}"
             }
+            "$foodName is $highStr, so it’s best enjoyed in small portions."
+        } else {
+            "$foodName looks fairly moderate, but portion size still matters."
         }
+    }
 
-        val topConfidence = details.first().confidence
+    fun validateTip(rawTip: String): String? {
+        val tip = rawTip.trim()
+        if (tip.isEmpty()) return null
 
-        val sb = StringBuilder()
-        sb.append("You are a nutrition assistant. Write 3 short sentences about this meal. Use only the numbers below. Do not invent numbers.\n")
+        // Must be one sentence (at most one terminal punctuation . ! ?)
+        val terminalCount = tip.count { it == '.' || it == '!' || it == '?' }
+        if (terminalCount > 1) return null
 
-        filteredDetails.forEach { detail ->
-            val confPct = (detail.confidence * 100).toInt()
-            val cleanLabel = detail.label.replace('_', ' ')
-            sb.append("Detected food: $cleanLabel ($confPct% sure)\n")
-            if (detail.nutrition != null) {
-                val n = detail.nutrition
-                sb.append("Per 100 g: ${n.calories} kcal, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat. Typical portion: ${n.portionG} g.\n")
-            } else {
-                sb.append("Nutrition data: not available (mention this briefly instead of guessing).\n")
+        // Under 25 words
+        val words = tip.split(Regex("\\s+"))
+        if (words.size >= 25) return null
+
+        // No digits
+        if (tip.any { it.isDigit() }) return null
+
+        // Contains none of these words: low, healthy, unhealthy, calories, fat, sugar (case-insensitive)
+        val forbidden = setOf("low", "healthy", "unhealthy", "calories", "fat", "sugar")
+        val lowerWords = tip.lowercase(Locale.ROOT).split(Regex("\\W+"))
+        if (lowerWords.any { it in forbidden }) return null
+
+        return tip
+    }
+
+    private fun formatFoodName(label: String): String {
+        val cleaned = label.replace('_', ' ').replace('/', ' ')
+        return cleaned.split(' ')
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { word ->
+                word.lowercase(Locale.ROOT).replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
             }
-        }
-
-        sb.append("Question: ${userQuestion.ifEmpty { "Is this a healthy meal?" }}\n")
-
-        if (topConfidence < 0.25f) {
-            sb.append("The identification may be wrong.\n")
-        }
-
-        sb.append("End with: \"This is general guidance, not medical advice.\"")
-
-        return sb.toString()
     }
 }

@@ -8,6 +8,10 @@
 
 package com.example.executorchllamademo.ui.screens
 
+import android.util.Log
+import androidx.compose.ui.platform.LocalContext
+import com.example.executorchllamademo.AssessServer
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -83,6 +87,25 @@ fun ChatScreen(
     val appColors = LocalAppColors.current
     val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    DisposableEffect(viewModel) {
+        val server = AssessServer(context, viewModel)
+        try {
+            server.start()
+            Log.i("AssessServer", "Server started on port 8080")
+        } catch (e: Exception) {
+            Log.e("AssessServer", "Failed to start server: ${e.message}", e)
+        }
+        onDispose {
+            try {
+                server.stop()
+                Log.i("AssessServer", "Server stopped")
+            } catch (e: Exception) {
+                Log.e("AssessServer", "Failed to stop server: ${e.message}", e)
+            }
+        }
+    }
 
     // Detect whether the user is near the bottom of the list
     val isNearBottom by remember {

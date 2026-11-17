@@ -14,6 +14,7 @@ import com.example.executorchllamademo.NutritionRepository
 import com.example.executorchllamademo.NutritionEntry
 import com.example.executorchllamademo.PredictionDetail
 import com.example.executorchllamademo.FoodPromptBuilder
+import com.example.executorchllamademo.AssessModelAccessor
 import java.util.Locale
 import android.graphics.BitmapFactory
 import androidx.lifecycle.viewModelScope
@@ -60,7 +61,7 @@ import java.nio.file.Paths
 import java.util.concurrent.Executor
 
 
-class ChatViewModel(application: Application) : AndroidViewModel(application), LlmCallback {
+class ChatViewModel(application: Application) : AndroidViewModel(application), LlmCallback, AssessModelAccessor {
 
     private val _messages = mutableStateListOf<Message>()
     val messages: List<Message> = _messages
@@ -86,8 +87,8 @@ private var foodAnalysisRequestId = 0
 private var waitingForFoodDescription = false
 
     var inputText by mutableStateOf("")
-    var isModelReady by mutableStateOf(false)
-    var isGenerating by mutableStateOf(false)
+    override var isModelReady by mutableStateOf(false)
+    override var isGenerating by mutableStateOf(false)
     var thinkMode by mutableStateOf(false)
     var showMediaSelector by mutableStateOf(false)
     var ramUsage by mutableStateOf("0 MB")
@@ -832,13 +833,7 @@ private var waitingForFoodDescription = false
         if (isModelReady && module != null) {
             val finalPrompt: String
             val contextPrompt = if (topDetail != null) {
-                val label = topDetail.label.replace('_', ' ')
-                if (topDetail.nutrition != null) {
-                    val n = topDetail.nutrition
-                    "Food: $label. Per 100 g: ${n.calories} kcal, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat. In 2 short sentences, say whether this is a healthy choice and why. Do not write any numbers or tables."
-                } else {
-                    "Food: $label. In 2 short sentences, give general advice about this food. Do not write any numbers or tables."
-                }
+                FoodPromptBuilder.buildPrompt(topDetail)
             } else {
                 rawPrompt.ifEmpty { "Is this a healthy meal?" }
             }
@@ -901,7 +896,12 @@ private var waitingForFoodDescription = false
                     msg.totalGenerationTime = generateDuration
                     val index = _messages.indexOfLast { it === msg }
                     if (index >= 0) {
-                        if (currentFoodResult != null) {
+                        if (currentFoodResult != null && topDetail != null) {
+                            val verdict = FoodPromptBuilder.buildVerdict(topDetail)
+                            val validTip = FoodPromptBuilder.validateTip(msg.text)
+                            val combined = if (validTip != null) "$verdict $validTip" else verdict
+                            msg.setText("$combined\n\nThis is general guidance, not medical advice.")
+                        } else {
                             msg.appendText("\n\nThis is general guidance, not medical advice.")
                         }
                         val updated = msg.copy()
@@ -918,6 +918,54 @@ private var waitingForFoodDescription = false
     fun stopGeneration() {
         Log.i("ChatViewModel", "stopGeneration called")
         module?.stop()
+    }
+
+    override fun generateBlocking(prompt: String): String {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val sb = StringBuilder()
+        var completed = false
+
+        val callback = object : org.pytorch.executorch.extension.llm.LlmCallback {
+            override fun onResult(result: String) {
+                if (result == PromptFormat.getStopToken(currentSettingsFields.modelType)) {
+                    module?.stop()
+                    if (!completed) {
+                        completed = true
+                        latch.countDown()
+                    }
+                    return
+                }
+                val processed = PromptFormat.replaceSpecialToken(currentSettingsFields.modelType, result)
+                if (processed != "<think>" && processed != "</think>") {
+                    sb.append(processed)
+                }
+            }
+        }
+
+        isGenerating = true
+        executor.execute {
+            try {
+                val finalPrompt = if (currentSettingsFields.modelType == ModelType.LLAMA_3 || currentSettingsFields.modelType == ModelType.QWEN_3 || currentSettingsFields.modelType == ModelType.GEMMA_3) {
+                    (if (shouldAddSystemPrompt) currentSettingsFields.getFormattedSystemPrompt() else "") +
+                            currentSettingsFields.getFormattedUserPrompt(prompt, thinkMode)
+                } else {
+                    prompt
+                }
+                shouldAddSystemPrompt = false
+                module?.generate(finalPrompt, appSettings.maxSeqLen, callback, false)
+            } catch (e: Exception) {
+                Log.e("ChatViewModel", "Blocking generation error: ${e.message}", e)
+            } finally {
+                if (!completed) {
+                    completed = true
+                    latch.countDown()
+                }
+                isGenerating = false
+            }
+        }
+
+        latch.await(60, java.util.concurrent.TimeUnit.SECONDS)
+        return sb.toString().trim()
     }
 
     private fun prefillVoxtralAudio(audioFeaturePath: String, textPrompt: String) {

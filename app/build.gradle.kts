@@ -273,6 +273,7 @@ dependencies {
     implementation("com.google.ai.edge.litert:litert:1.4.1")
     implementation("com.halilibo.compose-richtext:richtext-commonmark:1.0.0-alpha02")
     implementation("com.halilibo.compose-richtext:richtext-ui-material3:1.0.0-alpha02")
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
     if (useLocalAar == true) {
         implementation(files("libs/executorch.aar"))
     } else {
@@ -286,7 +287,6 @@ dependencies {
         // implementation("org.pytorch:executorch-android-vulkan:1.1.0")
     }
     implementation("androidx.activity:activity:1.9.0")
-    implementation("org.json:json:20250107")
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

@@ -52,6 +52,10 @@ class Message(
         this.text += text
     }
 
+    fun setText(newText: String) {
+        this.text = newText
+    }
+
     fun appendThinkingText(text: String) {
         thinkingContent += text
     }
