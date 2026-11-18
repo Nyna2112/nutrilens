@@ -1,12 +1,19 @@
 import os
 import sys
-import asyncio
 import threading
+import logging
 import requests
 from fastapi import FastAPI, Request, BackgroundTasks, HTTPException
 from fastapi.responses import PlainTextResponse
 
 app = FastAPI()
+
+logger = logging.getLogger("relay")
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+    logger.addHandler(handler)
+logger.setLevel(logging.INFO)
 
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "")
 WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
@@ -15,7 +22,32 @@ ASSESS_URL = os.getenv("ASSESS_URL", "http://localhost:8080/assess")
 
 processed_message_ids = set()
 processed_lock = threading.Lock()
-request_lock = asyncio.Lock()
+request_lock = threading.Lock()
+
+def call_assess_server(files: dict, data: dict) -> dict:
+    try:
+        with request_lock:
+            resp = requests.post(ASSESS_URL, files=files, data=data, timeout=120)
+
+        if resp.status_code == 429:
+            logger.error("Assess server returned 429 Too Many Requests")
+            raise RuntimeError("The assessment service is busy, try again in a minute.")
+        if resp.status_code == 503:
+            logger.error("Assess server returned 503 Service Unavailable")
+            raise RuntimeError("The AI model is not loaded on the device yet. Please open the app and load a model.")
+        if resp.status_code != 200:
+            logger.error(f"Assess server returned status code {resp.status_code}")
+            raise RuntimeError(f"Assessment service returned error status {resp.status_code}.")
+
+        return resp.json()
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Request exception connecting to assess server: {e}")
+        raise RuntimeError("I can’t reach the analysis phone right now. Please try again later. This is general guidance, not medical advice.")
+    except Exception as e:
+        if isinstance(e, RuntimeError):
+            raise e
+        logger.error(f"Unexpected error calling assess server: {e}")
+        raise RuntimeError("I can’t reach the analysis phone right now. Please try again later. This is general guidance, not medical advice.")
 
 @app.get("/webhook")
 async def verify_webhook(request: Request):
@@ -37,7 +69,7 @@ async def webhook_receiver(request: Request, background_tasks: BackgroundTasks):
     background_tasks.add_task(process_webhook_payload, body)
     return {"status": "ok"}
 
-async def process_webhook_payload(body: dict):
+def process_webhook_payload(body: dict):
     try:
         for entry in body.get("entry", []):
             for change in entry.get("changes", []):
@@ -57,7 +89,7 @@ async def process_webhook_payload(body: dict):
 
                     if msg_type == "text":
                         reply = "Please send a photo of a meal with an optional question/caption to get nutritional assessment."
-                        await send_whatsapp_message(sender, reply)
+                        send_whatsapp_message(sender, reply)
                     elif msg_type == "image":
                         image_info = msg.get("image", {})
                         media_id = image_info.get("id")
@@ -66,55 +98,46 @@ async def process_webhook_payload(body: dict):
                         if not media_id:
                             continue
 
-                        reply = await handle_image_assessment(media_id, caption)
-                        await send_whatsapp_message(sender, reply)
+                        reply = handle_image_assessment(media_id, caption)
+                        send_whatsapp_message(sender, reply)
     except Exception as e:
-        print(f"Error processing webhook payload: {e}")
+        logger.error(f"Error processing webhook payload: {e}")
 
-async def handle_image_assessment(media_id: str, question: str) -> str:
-    async with request_lock:
-        try:
-            # 1. Fetch media URL from Meta Graph API
-            url_endpoint = f"https://graph.facebook.com/v23.0/{media_id}"
-            headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
+def handle_image_assessment(media_id: str, question: str) -> str:
+    try:
+        # 1. Fetch media URL from Meta Graph API
+        url_endpoint = f"https://graph.facebook.com/v23.0/{media_id}"
+        headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
 
-            resp = await asyncio.to_thread(requests.get, url_endpoint, headers=headers, timeout=30)
-            if resp.status_code != 200:
-                return "Could not retrieve image information from WhatsApp. Please try again."
+        resp = requests.get(url_endpoint, headers=headers, timeout=30)
+        if resp.status_code != 200:
+            logger.error(f"Failed to fetch media info from Meta API, status: {resp.status_code}")
+            return "Could not retrieve image information from WhatsApp. Please try again."
 
-            media_data = resp.json()
-            download_url = media_data.get("url")
-            if not download_url:
-                return "Could not download image from WhatsApp."
+        media_data = resp.json()
+        download_url = media_data.get("url")
+        if not download_url:
+            return "Could not download image from WhatsApp."
 
-            # 2. Download file into memory only (never to disk)
-            img_resp = await asyncio.to_thread(requests.get, download_url, headers=headers, timeout=60)
-            if img_resp.status_code != 200:
-                return "Failed to download image content."
-            img_bytes = img_resp.content
+        # 2. Download file into memory only (never to disk)
+        img_resp = requests.get(download_url, headers=headers, timeout=60)
+        if img_resp.status_code != 200:
+            logger.error(f"Failed to download image bytes from Meta API, status: {img_resp.status_code}")
+            return "Failed to download image content."
+        img_bytes = img_resp.content
 
-            # 3. POST as multipart image with question to ASSESS_URL
-            files = {"image": ("image.jpg", img_bytes, "image/jpeg")}
-            data = {"question": question} if question else {}
+        # 3. POST as multipart image with question to ASSESS_URL using call_assess_server
+        files = {"image": ("image.jpg", img_bytes, "image/jpeg")}
+        data = {"question": question} if question else {}
 
-            assess_resp = await asyncio.to_thread(
-                requests.post, ASSESS_URL, files=files, data=data, timeout=120
-            )
+        result = call_assess_server(files, data)
+        return build_reply_from_assess_json(result)
 
-            if assess_resp.status_code == 429:
-                return "The assessment service is currently busy. Please try again shortly."
-            if assess_resp.status_code == 503:
-                return "The AI model is not loaded on the device yet. Please open the app and load a model."
-            if assess_resp.status_code != 200:
-                return f"Assessment service returned error status {assess_resp.status_code}."
-
-            result = assess_resp.json()
-            return build_reply_from_assess_json(result)
-
-        except requests.exceptions.RequestException:
-            return "Could not connect to the assessment service on the device. Please ensure the app is open and running."
-        except Exception as e:
-            return f"An error occurred during assessment: {e}"
+    except RuntimeError as e:
+        return str(e)
+    except Exception as e:
+        logger.error(f"Unexpected error in handle_image_assessment: {e}")
+        return "I can’t reach the analysis phone right now. Please try again later. This is general guidance, not medical advice."
 
 def build_reply_from_assess_json(data: dict) -> str:
     needs_description = data.get("needs_description", False)
@@ -150,9 +173,9 @@ def build_reply_from_assess_json(data: dict) -> str:
     ]
     return "\n\n".join([p for p in parts if p])
 
-async def send_whatsapp_message(to_number: str, message_body: str):
+def send_whatsapp_message(to_number: str, message_body: str):
     if not WHATSAPP_TOKEN or not PHONE_NUMBER_ID:
-        print("WhatsApp credentials not configured. Cannot send message.")
+        logger.warning("WhatsApp credentials not configured. Cannot send message.")
         return
     api_url = f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}/messages"
     headers = {
@@ -165,9 +188,9 @@ async def send_whatsapp_message(to_number: str, message_body: str):
         "text": {"body": message_body}
     }
     try:
-        await asyncio.to_thread(requests.post, api_url, json=payload, headers=headers, timeout=30)
+        requests.post(api_url, json=payload, headers=headers, timeout=30)
     except Exception as e:
-        print(f"Failed to send WhatsApp message: {e}")
+        logger.error(f"Failed to send WhatsApp message: {e}")
 
 def run_local_test(image_path: str, question: str):
     if not os.path.exists(image_path):
@@ -182,18 +205,17 @@ def run_local_test(image_path: str, question: str):
         data = {"question": question} if question else {}
 
         print(f"Sending request to {ASSESS_URL}...")
-        resp = requests.post(ASSESS_URL, files=files, data=data, timeout=120)
-        if resp.status_code != 200:
-            print(f"Error: Assess server returned status {resp.status_code}: {resp.text}")
-            sys.exit(1)
-
-        result = resp.json()
+        result = call_assess_server(files, data)
         reply = build_reply_from_assess_json(result)
         print("\n--- WhatsApp Reply ---")
         print(reply)
         print("----------------------")
+    except RuntimeError as e:
+        print(str(e))
+        sys.exit(1)
     except Exception as e:
-        print(f"Test failed: {e}")
+        logger.error(f"Test failed with unexpected error: {e}")
+        print("I can’t reach the analysis phone right now. Please try again later. This is general guidance, not medical advice.")
         sys.exit(1)
 
 if __name__ == "__main__":
