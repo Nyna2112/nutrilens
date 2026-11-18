@@ -84,8 +84,10 @@ def process_webhook_payload(body: dict):
                             continue
                         processed_message_ids.add(msg_id)
 
-                    sender = msg.get("from")
-                    msg_type = msg.get("type")
+                    sender = msg.get("from", "")
+                    msg_type = msg.get("type", "unknown")
+                    last4 = sender[-4:] if len(sender) >= 4 else sender
+                    logger.info(f"Incoming POST message type: {msg_type}, sender ending in: {last4}")
 
                     if msg_type == "text":
                         reply = "Please send a photo of a meal with an optional question/caption to get nutritional assessment."
@@ -101,7 +103,7 @@ def process_webhook_payload(body: dict):
                         reply = handle_image_assessment(media_id, caption)
                         send_whatsapp_message(sender, reply)
     except Exception as e:
-        logger.error(f"Error processing webhook payload: {e}")
+        logger.exception(f"Error processing webhook payload: {e}")
 
 def handle_image_assessment(media_id: str, question: str) -> str:
     try:
@@ -110,8 +112,8 @@ def handle_image_assessment(media_id: str, question: str) -> str:
         headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
 
         resp = requests.get(url_endpoint, headers=headers, timeout=30)
+        logger.info(f"WhatsApp Graph API GET media info - Status: {resp.status_code}, Body: {resp.text}")
         if resp.status_code != 200:
-            logger.error(f"Failed to fetch media info from Meta API, status: {resp.status_code}")
             return "Could not retrieve image information from WhatsApp. Please try again."
 
         media_data = resp.json()
@@ -136,7 +138,7 @@ def handle_image_assessment(media_id: str, question: str) -> str:
     except RuntimeError as e:
         return str(e)
     except Exception as e:
-        logger.error(f"Unexpected error in handle_image_assessment: {e}")
+        logger.exception(f"Unexpected error in handle_image_assessment: {e}")
         return "I can’t reach the analysis phone right now. Please try again later. This is general guidance, not medical advice."
 
 def build_reply_from_assess_json(data: dict) -> str:
@@ -188,9 +190,10 @@ def send_whatsapp_message(to_number: str, message_body: str):
         "text": {"body": message_body}
     }
     try:
-        requests.post(api_url, json=payload, headers=headers, timeout=30)
+        resp = requests.post(api_url, json=payload, headers=headers, timeout=30)
+        logger.info(f"WhatsApp Graph API POST send message - Status: {resp.status_code}, Body: {resp.text}")
     except Exception as e:
-        logger.error(f"Failed to send WhatsApp message: {e}")
+        logger.exception(f"Failed to send WhatsApp message: {e}")
 
 def run_local_test(image_path: str, question: str):
     if not os.path.exists(image_path):
@@ -214,7 +217,7 @@ def run_local_test(image_path: str, question: str):
         print(str(e))
         sys.exit(1)
     except Exception as e:
-        logger.error(f"Test failed with unexpected error: {e}")
+        logger.exception(f"Test failed with unexpected error: {e}")
         print("I can’t reach the analysis phone right now. Please try again later. This is general guidance, not medical advice.")
         sys.exit(1)
 
