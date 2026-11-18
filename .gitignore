@@ -10,3 +10,10 @@
 local.properties
 *.so
 *.aar
+.env
+*.pte
+__pycache__/
+*.pyc
+
+
+*.bak
