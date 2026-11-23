@@ -46,6 +46,8 @@ class NutritionRepository(context: Context) {
         }
     }
 
+    fun getAllEntries(): List<NutritionEntry> = entries
+
     fun getNutrition(label: String): NutritionEntry? {
         if (label.isBlank()) return null
 

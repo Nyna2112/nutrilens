@@ -49,6 +49,32 @@ def call_assess_server(files: dict, data: dict) -> dict:
         logger.error(f"Unexpected error calling assess server: {e}")
         raise RuntimeError("I can’t reach the analysis phone right now. Please try again later. This is general guidance, not medical advice.")
 
+def call_describe_server(json_data: dict) -> dict:
+    describe_url = ASSESS_URL.replace("/assess", "/describe")
+    try:
+        with request_lock:
+            resp = requests.post(describe_url, json=json_data, timeout=120)
+
+        if resp.status_code == 429:
+            logger.error("Describe server returned 429 Too Many Requests")
+            raise RuntimeError("The assessment service is busy, try again in a minute.")
+        if resp.status_code == 503:
+            logger.error("Describe server returned 503 Service Unavailable")
+            raise RuntimeError("The AI model is not loaded on the device yet. Please open the app and load a model.")
+        if resp.status_code != 200:
+            logger.error(f"Describe server returned status code {resp.status_code}")
+            raise RuntimeError(f"Assessment service returned error status {resp.status_code}.")
+
+        return resp.json()
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Request exception connecting to describe server: {e}")
+        raise RuntimeError("I can’t reach the analysis phone right now. Please try again later. This is general guidance, not medical advice.")
+    except Exception as e:
+        if isinstance(e, RuntimeError):
+            raise e
+        logger.error(f"Unexpected error calling describe server: {e}")
+        raise RuntimeError("I can’t reach the analysis phone right now. Please try again later. This is general guidance, not medical advice.")
+
 @app.get("/webhook")
 async def verify_webhook(request: Request):
     mode = request.query_params.get("hub.mode")
@@ -90,8 +116,18 @@ def process_webhook_payload(body: dict):
                     logger.info(f"Incoming POST message type: {msg_type}, sender ending in: {last4}")
 
                     if msg_type == "text":
-                        reply = "Please send a photo of a meal with an optional question/caption to get nutritional assessment."
-                        send_whatsapp_message(sender, reply)
+                        text_body = msg.get("text", {}).get("body", "").strip()
+                        text_lower = text_body.lower()
+                        if text_lower in {"hi", "hello", "hey", "help", "start"}:
+                            reply = "Please send a photo of a meal with an optional question/caption to get nutritional assessment."
+                            send_whatsapp_message(sender, reply)
+                        else:
+                            try:
+                                json_data = call_describe_server({"text": text_body})
+                                reply = build_reply_from_describe_json(json_data)
+                                send_whatsapp_message(sender, reply)
+                            except RuntimeError as e:
+                                send_whatsapp_message(sender, str(e))
                     elif msg_type == "image":
                         image_info = msg.get("image", {})
                         media_id = image_info.get("id")
@@ -175,6 +211,12 @@ def build_reply_from_assess_json(data: dict) -> str:
     ]
     return "\n\n".join([p for p in parts if p])
 
+def build_reply_from_describe_json(data: dict) -> str:
+    reply_text = data.get("reply", "")
+    disclaimer = data.get("disclaimer", "This is general guidance, not medical advice.")
+    parts = [reply_text, disclaimer]
+    return "\n\n".join([p for p in parts if p])
+
 def send_whatsapp_message(to_number: str, message_body: str):
     if not WHATSAPP_TOKEN or not PHONE_NUMBER_ID:
         logger.warning("WhatsApp credentials not configured. Cannot send message.")
@@ -221,11 +263,32 @@ def run_local_test(image_path: str, question: str):
         print("I can’t reach the analysis phone right now. Please try again later. This is general guidance, not medical advice.")
         sys.exit(1)
 
+def run_local_test_text(text: str):
+    try:
+        describe_url = ASSESS_URL.replace("/assess", "/describe")
+        payload = {"text": text}
+        print(f"Sending request to {describe_url}...")
+        result = call_describe_server(payload)
+        reply = build_reply_from_assess_json(result)
+        print("\n--- WhatsApp Reply ---")
+        print(reply)
+        print("----------------------")
+    except RuntimeError as e:
+        print(str(e))
+        sys.exit(1)
+    except Exception as e:
+        logger.exception(f"Test failed with unexpected error: {e}")
+        print("I can’t reach the analysis phone right now. Please try again later. This is general guidance, not medical advice.")
+        sys.exit(1)
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "test":
         img_path = sys.argv[2] if len(sys.argv) > 2 else ""
         q = sys.argv[3] if len(sys.argv) > 3 else ""
         run_local_test(img_path, q)
+    elif len(sys.argv) > 1 and sys.argv[1] == "test-text":
+        t = sys.argv[2] if len(sys.argv) > 2 else ""
+        run_local_test_text(t)
     else:
         import uvicorn
         uvicorn.run("relay:app", host="0.0.0.0", port=8000, reload=True)
