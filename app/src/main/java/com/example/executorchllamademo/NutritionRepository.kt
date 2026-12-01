@@ -12,7 +12,10 @@ data class NutritionEntry(
     val fiber: Float? = null,
     val sugar: Float? = null,
     val sodiumMg: Float? = null,
-    val portionG: Int
+    /** Typical portion in grams. All other values are per 100 g. */
+    val portionG: Int,
+    /** Other names for the same food, e.g. "burger" for "Hamburger". */
+    val aliases: List<String> = emptyList()
 )
 
 class NutritionRepository(context: Context) {
@@ -37,7 +40,10 @@ class NutritionRepository(context: Context) {
                         fiber = if (obj.has("fiber") && !obj.isNull("fiber")) obj.getDouble("fiber").toFloat() else null,
                         sugar = if (obj.has("sugar") && !obj.isNull("sugar")) obj.getDouble("sugar").toFloat() else null,
                         sodiumMg = if (obj.has("sodium_mg") && !obj.isNull("sodium_mg")) obj.getDouble("sodium_mg").toFloat() else null,
-                        portionG = obj.getInt("portion_g")
+                        portionG = obj.getInt("portion_g"),
+                        aliases = obj.optJSONArray("aliases")?.let { arr ->
+                            (0 until arr.length()).map { arr.getString(it) }
+                        } ?: emptyList()
                     )
                 )
             }
@@ -48,22 +54,9 @@ class NutritionRepository(context: Context) {
 
     fun getAllEntries(): List<NutritionEntry> = entries
 
-    fun getNutrition(label: String): NutritionEntry? {
-        if (label.isBlank()) return null
+    /** Lookup for a classifier label: whole label must equal a name or alias. */
+    fun getNutrition(label: String): NutritionEntry? = FoodMatcher.exactMatch(label, entries)
 
-        // 1. Exact case-insensitive match first
-        entries.firstOrNull { it.name.equals(label, ignoreCase = true) }?.let {
-            return it
-        }
-
-        // 2. Contains match second
-        val lowerLabel = label.lowercase()
-        entries.firstOrNull {
-            it.name.lowercase().contains(lowerLabel) || lowerLabel.contains(it.name.lowercase())
-        }?.let {
-            return it
-        }
-
-        return null
-    }
+    /** Foods mentioned inside a typed sentence, in the order they appear. */
+    fun findInText(text: String, max: Int = 3): List<NutritionEntry> = FoodMatcher.findInText(text, entries, max)
 }

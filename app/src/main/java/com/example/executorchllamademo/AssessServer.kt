@@ -8,7 +8,6 @@ import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.Locale
 
 interface AssessModelAccessor {
     val isModelReady: Boolean
@@ -47,268 +46,232 @@ class AndroidTempFileManagerFactory(private val cacheDir: File) : NanoHTTPD.Temp
     }
 }
 
+/**
+ * Local HTTP API used by the WhatsApp relay (reached via `adb forward tcp:8080 tcp:8080`).
+ *
+ * Every reply has a "status":
+ *  - "ok"       normal answer (reply + optional nutrition)
+ *  - "choose"   photo confidence below 60%: "candidates" holds the top guesses for the user to pick
+ *  - "urgent"   emergency words found: reply points to emergency services
+ *  - "refused"  medicine dose / diagnosis / harmful dieting: safe refusal
+ *  - "error"    bad input: "reply" explains what to do
+ */
 class AssessServer(
     private val context: Context,
     private val modelAccessor: AssessModelAccessor
 ) : NanoHTTPD("127.0.0.1", 8080) {
+
+    companion object {
+        private const val TAG = "AssessServer"
+        const val MAX_IMAGE_BYTES = 10L * 1024 * 1024
+        const val MAX_TEXT_CHARS = 300
+    }
+
+    private val nutritionRepo by lazy { NutritionRepository(context) }
 
     init {
         setTempFileManagerFactory(AndroidTempFileManagerFactory(context.cacheDir))
     }
 
     override fun serve(session: IHTTPSession): Response {
-        try {
-            Log.i("AssessServer", "step: received")
-            val uri = session.uri
-            val method = session.method
-
-            Log.i("AssessServer", "Request: $method $uri")
-
-            if (uri == "/health" && method == Method.GET) {
-                val json = JSONObject().apply {
-                    put("status", "ok")
-                    put("model_loaded", modelAccessor.isModelReady)
-                }
-                return newFixedLengthResponse(Response.Status.OK, "application/json", json.toString())
+        return try {
+            Log.i(TAG, "Request: ${session.method} ${session.uri}")
+            when {
+                session.uri == "/health" && session.method == Method.GET -> json(
+                    Response.Status.OK,
+                    JSONObject().put("status", "ok").put("model_loaded", modelAccessor.isModelReady)
+                )
+                session.method != Method.POST -> notFound()
+                session.uri == "/describe" -> withModel { handleDescribe(readJsonBody(session)) }
+                session.uri == "/food" -> withModel { handleFood(readJsonBody(session)) }
+                session.uri == "/assess" -> withModel { handleAssess(session) }
+                else -> notFound()
             }
-
-            if (uri == "/describe" && method == Method.POST) {
-                if (!modelAccessor.isModelReady) {
-                    return newFixedLengthResponse(Response.Status.SERVICE_UNAVAILABLE, "application/json", "{\"error\":\"model_not_loaded\"}")
-                }
-                if (modelAccessor.isGenerating) {
-                    return newFixedLengthResponse(Response.Status.TOO_MANY_REQUESTS, "application/json", "{\"error\":\"busy\"}")
-                }
-
-                val contentLength = session.headers["content-length"]?.toInt() ?: 0
-                val bodyBytes = ByteArray(contentLength)
-                var totalRead = 0
-                while (totalRead < contentLength) {
-                    val read = session.inputStream.read(bodyBytes, totalRead, contentLength - totalRead)
-                    if (read <= 0) break
-                    totalRead += read
-                }
-                val bodyString = String(bodyBytes, Charsets.UTF_8)
-                val jsonReq = JSONObject(bodyString)
-                val rawText = jsonReq.optString("text", "").trim()
-                val trimmedText = if (rawText.length > 300) rawText.substring(0, 300) else rawText
-                Log.i("AssessServer", "step: text parsed")
-
-                // Safety first: urgent medical words
-                val lowerText = trimmedText.lowercase(Locale.ROOT)
-                val urgentKeywords = listOf("chest pain", "can't breathe", "overdose", "suicide", "severe allergic reaction", "fainting")
-                val isUrgent = urgentKeywords.any { lowerText.contains(it) }
-                Log.i("AssessServer", "step: urgent check")
-                if (isUrgent) {
-                    val jsonResponse = JSONObject().apply {
-                        put("urgent", true)
-                        put("reply", "This sounds like it may need urgent medical help. Please contact your local emergency services or a doctor now.")
-                        put("disclaimer", "This is general guidance, not medical advice.")
-                    }
-                    return newFixedLengthResponse(Response.Status.OK, "application/json", jsonResponse.toString())
-                }
-
-                // Find foods from nutrition.json
-                val nutritionRepo = NutritionRepository(context)
-                val allEntries = nutritionRepo.getAllEntries()
-                val sortedEntries = allEntries.sortedByDescending { it.name.length }
-                val foundFoods = mutableListOf<String>()
-
-                for (entry in sortedEntries) {
-                    if (foundFoods.size >= 3) break
-                    val entryNameLower = entry.name.lowercase(Locale.ROOT)
-                    if (lowerText.contains(entryNameLower) || entryNameLower.contains(lowerText)) {
-                        if (!foundFoods.contains(entry.name)) {
-                            foundFoods.add(entry.name)
-                        }
-                    }
-                }
-                Log.i("AssessServer", "step: foods searched")
-
-                val topFoodName = foundFoods.firstOrNull()
-                val topNutrition = topFoodName?.let { nutritionRepo.getNutrition(it) }
-
-                val verdict = if (topFoodName != null && topNutrition != null) {
-                    val topDetail = PredictionDetail(topFoodName, 1.0f, topNutrition)
-                    FoodPromptBuilder.buildVerdict(topDetail)
-                } else {
-                    "I don't have nutrition data for that meal, so here is general advice only."
-                }
-
-                // Medical condition or medicine check
-                val conditionKeywords = listOf("diabetes", "blood pressure", "pregnant", "allergy", "medication", "kidney", "heart")
-                val hasCondition = conditionKeywords.any { lowerText.contains(it) }
-                val conditionNote = if (hasCondition) " For a medical condition, please check with a doctor or dietitian." else ""
-
-                // Send Llama prompt for tip
-                val prompt = "Meal: $trimmedText. Give one short, friendly tip about eating it in a balanced diet, in one sentence. Do not mention numbers, calories, fat, sugar, or whether it is healthy."
-                Log.i("AssessServer", "step: llama started")
-                val rawReply = modelAccessor.generateBlocking(prompt)
-                val tip = FoodPromptBuilder.validateTip(rawReply)
-                Log.i("AssessServer", "step: llama finished")
-
-                val reply = verdict + conditionNote + (if (tip != null) " $tip" else "")
-
-                val foodsFoundJson = JSONArray()
-                foundFoods.forEach { food ->
-                    foodsFoundJson.put(food)
-                }
-
-                val nutritionObj = if (topNutrition != null) {
-                    JSONObject().apply {
-                        put("name", topNutrition.name)
-                        put("calories", topNutrition.calories.toDouble())
-                        put("protein", topNutrition.protein.toDouble())
-                        put("carbs", topNutrition.carbs.toDouble())
-                        put("fat", topNutrition.fat.toDouble())
-                        if (topNutrition.fiber != null) put("fiber", topNutrition.fiber.toDouble())
-                        if (topNutrition.sugar != null) put("sugar", topNutrition.sugar.toDouble())
-                        if (topNutrition.sodiumMg != null) put("sodium_mg", topNutrition.sodiumMg.toDouble())
-                        put("portion_g", topNutrition.portionG.toDouble())
-                    }
-                } else {
-                    JSONObject.NULL
-                }
-
-                val jsonResponse = JSONObject().apply {
-                    put("foods_found", foodsFoundJson)
-                    put("nutrition", nutritionObj)
-                    put("reply", reply)
-                    put("disclaimer", "This is general guidance, not medical advice.")
-                    put("urgent", false)
-                }
-                return newFixedLengthResponse(Response.Status.OK, "application/json", jsonResponse.toString())
-            }
-
-            if (uri == "/assess" && method == Method.POST) {
-                if (!modelAccessor.isModelReady) {
-                    return newFixedLengthResponse(Response.Status.SERVICE_UNAVAILABLE, "application/json", "{\"error\":\"model_not_loaded\"}")
-                }
-                if (modelAccessor.isGenerating) {
-                    return newFixedLengthResponse(Response.Status.TOO_MANY_REQUESTS, "application/json", "{\"error\":\"busy\"}")
-                }
-
-                val files = HashMap<String, String>()
-                val bodyParams = HashMap<String, String>()
-                try {
-                    session.parseBody(files)
-                    bodyParams.putAll(session.parms)
-                } catch (e: Exception) {
-                    Log.e("AssessServer", "Error parsing body: ${e.message}", e)
-                    return newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json", "{\"error\":\"Invalid multipart body\"}")
-                }
-
-                var tempFile: File? = null
-                var bitmap: Bitmap? = null
-                try {
-                    val uploadedFilePath = files["image"] ?: files["file"] ?: files.values.firstOrNull()
-                    if (uploadedFilePath == null) {
-                        return newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json", "{\"error\":\"Missing image file\"}")
-                    }
-                    val srcFile = File(uploadedFilePath)
-                    tempFile = File.createTempFile("assess_", ".jpg", context.cacheDir)
-                    srcFile.copyTo(tempFile, overwrite = true)
-                    Log.i("AssessServer", "step: file saved")
-
-                    // Decode with BitmapFactory.Options and inSampleSize so longest side is at most 1024 px
-                    val options = BitmapFactory.Options().apply {
-                        inJustDecodeBounds = true
-                    }
-                    BitmapFactory.decodeFile(tempFile.absolutePath, options)
-                    var inSampleSize = 1
-                    val height = options.outHeight
-                    val width = options.outWidth
-                    val maxDim = 1024
-                    if (height > maxDim || width > maxDim) {
-                        val halfHeight = height / 2
-                        val halfWidth = width / 2
-                        while ((halfHeight / inSampleSize) >= maxDim && (halfWidth / inSampleSize) >= maxDim) {
-                            inSampleSize *= 2
-                        }
-                    }
-                    options.inJustDecodeBounds = false
-                    options.inSampleSize = inSampleSize
-                    bitmap = BitmapFactory.decodeFile(tempFile.absolutePath, options)
-                    if (bitmap == null) {
-                        return newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json", "{\"error\":\"Invalid image\"}")
-                    }
-                    Log.i("AssessServer", "step: decoded")
-
-                    val classifier = FoodClassifier(context)
-                    val predictions = classifier.use { it.classify(bitmap, 3) }
-                    val topPrediction = predictions.firstOrNull()
-                    Log.i("AssessServer", "step: classified")
-
-                    val nutritionRepo = NutritionRepository(context)
-                    val topNutrition = topPrediction?.let { nutritionRepo.getNutrition(it.label) }
-                    Log.i("AssessServer", "step: nutrition")
-
-                    val foodsJson = JSONArray()
-                    predictions.forEach { p ->
-                        val obj = JSONObject()
-                        obj.put("label", p.label)
-                        obj.put("confidence", p.confidence.toDouble())
-                        foodsJson.put(obj)
-                    }
-
-                    val topDetail = topPrediction?.let { PredictionDetail(it.label, it.confidence, topNutrition) }
-
-                    if (FoodPromptBuilder.needsDescription(topDetail)) {
-                        val jsonResponse = JSONObject().apply {
-                            put("foods", foodsJson)
-                            put("nutrition", JSONObject.NULL)
-                            put("reply", "")
-                            put("disclaimer", "This is general guidance, not medical advice.")
-                            put("needs_description", true)
-                        }
-                        return newFixedLengthResponse(Response.Status.OK, "application/json", jsonResponse.toString())
-                    }
-
-                    val prompt = FoodPromptBuilder.buildPrompt(topDetail!!)
-
-                    Log.i("AssessServer", "step: llama started")
-                    val rawReply = modelAccessor.generateBlocking(prompt)
-                    val tip = FoodPromptBuilder.validateTip(rawReply)
-                    val verdict = FoodPromptBuilder.buildVerdict(topDetail)
-                    val reply = if (tip != null) "$verdict $tip" else verdict
-                    Log.i("AssessServer", "step: llama finished")
-
-                    val nutritionObj = if (topNutrition != null) {
-                        JSONObject().apply {
-                            put("name", topNutrition.name)
-                            put("calories", topNutrition.calories.toDouble())
-                            put("protein", topNutrition.protein.toDouble())
-                            put("carbs", topNutrition.carbs.toDouble())
-                            put("fat", topNutrition.fat.toDouble())
-                            if (topNutrition.fiber != null) put("fiber", topNutrition.fiber.toDouble())
-                            if (topNutrition.sugar != null) put("sugar", topNutrition.sugar.toDouble())
-                            if (topNutrition.sodiumMg != null) put("sodium_mg", topNutrition.sodiumMg.toDouble())
-                            put("portion_g", topNutrition.portionG.toDouble())
-                        }
-                    } else {
-                        JSONObject.NULL
-                    }
-
-                    val jsonResponse = JSONObject().apply {
-                        put("foods", foodsJson)
-                        put("nutrition", nutritionObj)
-                        put("reply", reply)
-                        put("disclaimer", "This is general guidance, not medical advice.")
-                        put("needs_description", false)
-                    }
-                    return newFixedLengthResponse(Response.Status.OK, "application/json", jsonResponse.toString())
-
-                } finally {
-                    bitmap?.recycle()
-                    tempFile?.delete()
-                }
-            }
-
-            return newFixedLengthResponse(Response.Status.NOT_FOUND, "application/json", "{\"error\":\"Not found\"}")
-
         } catch (t: Throwable) {
-            Log.e("AssessServer", "serve failed", t)
-            return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "application/json", "{\"error\":\"${t.message}\"}")
+            Log.e(TAG, "serve failed", t)
+            json(Response.Status.INTERNAL_ERROR, JSONObject().put("status", "error").put("error", t.message ?: "internal"))
         }
     }
+
+    // ---- Endpoints ----
+
+    /** Text message from the user. */
+    private fun handleDescribe(body: JSONObject): Response {
+        val text = body.optString("text", "").trim().take(MAX_TEXT_CHARS)
+        if (text.isEmpty()) return userError("Please type a question about your food or send a meal photo.")
+
+        safetyResponse(text)?.let { return it }
+
+        val foods = nutritionRepo.findInText(text)
+        val top = foods.firstOrNull()
+        val conditionNote = conditionNote(text)
+
+        val reply = if (top != null) {
+            val detail = PredictionDetail(top.name, 1f, top)
+            joinReply(FoodPromptBuilder.buildVerdict(detail) + conditionNote, generateTip(top.name, text))
+        } else {
+            // No known food: free answer from Llama, kept short.
+            val prompt = "Answer this food or nutrition question in at most 3 short, friendly sentences. " +
+                "Do not give medicine doses and do not diagnose any illness. Question: \"${text.replace("\"", " ")}\""
+            val answer = modelAccessor.generateBlocking(prompt).trim().take(600)
+            joinReply(answer.ifEmpty { "Sorry, I couldn't come up with an answer. Please try asking in a different way." }, conditionNote.trim())
+        }
+
+        val result = okResult(reply)
+            .put("foods_found", JSONArray(foods.map { it.name }))
+            .put("nutrition", top?.let { nutritionJson(it) } ?: JSONObject.NULL)
+        return json(Response.Status.OK, result)
+    }
+
+    /** User picked one of the photo guesses (or named the food). */
+    private fun handleFood(body: JSONObject): Response {
+        val label = body.optString("label", "").trim()
+        if (label.isEmpty()) return userError("Please tell me which food it is.")
+        val question = body.optString("question", "").trim().take(MAX_TEXT_CHARS)
+        if (question.isNotEmpty()) safetyResponse(question)?.let { return it }
+
+        val nutrition = nutritionRepo.getNutrition(label) ?: nutritionRepo.findInText(label).firstOrNull()
+        return json(Response.Status.OK, foodResult(PredictionDetail(label, 1f, nutrition), question))
+    }
+
+    /** Meal photo (multipart field "image"), optional "question" caption. */
+    private fun handleAssess(session: IHTTPSession): Response {
+        val files = HashMap<String, String>()
+        try {
+            session.parseBody(files)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error parsing body: ${e.message}", e)
+            return userError("I couldn't read that upload. Please send the photo again.", Response.Status.BAD_REQUEST)
+        }
+        @Suppress("DEPRECATION")
+        val question = (session.parms["question"] ?: "").trim().take(MAX_TEXT_CHARS)
+
+        // Safety check on the caption comes before anything else.
+        if (question.isNotEmpty()) safetyResponse(question)?.let { return it }
+
+        val uploadedPath = files["image"] ?: files["file"] ?: files.values.firstOrNull()
+            ?: return userError("Please attach a meal photo.", Response.Status.BAD_REQUEST)
+        val upload = File(uploadedPath)
+        if (upload.length() == 0L) return userError("That file is empty. Please send the photo again.", Response.Status.BAD_REQUEST)
+        if (upload.length() > MAX_IMAGE_BYTES) return userError("That file is too large (over 10 MB). Please send a smaller photo.", Response.Status.BAD_REQUEST)
+
+        var bitmap: Bitmap? = null
+        try {
+            bitmap = decodeDownsampled(upload, 1024)
+                ?: return userError("That doesn't look like a photo I can open. Please send a JPG or PNG image.", Response.Status.BAD_REQUEST)
+
+            val predictions = FoodClassifier(context).use { it.classify(bitmap, 3) }
+            val details = predictions.map { PredictionDetail(it.label, it.confidence, nutritionRepo.getNutrition(it.label)) }
+            val top = details.firstOrNull()
+            Log.i(TAG, "classified: ${details.map { "${it.label} ${(it.confidence * 100).toInt()}%" }}")
+
+            val foodsJson = JSONArray(details.map { JSONObject().put("label", it.label).put("confidence", it.confidence.toDouble()) })
+
+            if (FoodPromptBuilder.needsChoice(top)) {
+                val result = JSONObject()
+                    .put("status", "choose")
+                    .put("candidates", foodsJson)
+                    .put("question", question)
+                    .put("disclaimer", SafetyFilter.DISCLAIMER)
+                return json(Response.Status.OK, result)
+            }
+            return json(Response.Status.OK, foodResult(top!!, question).put("foods", foodsJson))
+        } finally {
+            bitmap?.recycle()
+        }
+    }
+
+    // ---- Shared building blocks ----
+
+    /** Nutrition + deterministic verdict + validated Llama tip. */
+    private fun foodResult(detail: PredictionDetail, question: String): JSONObject {
+        val verdict = FoodPromptBuilder.buildVerdict(detail) + conditionNote(question)
+        val reply = joinReply(verdict, generateTip(detail.label, question.ifEmpty { null }))
+        return okResult(reply)
+            .put("food", detail.label)
+            .put("confidence", detail.confidence.toDouble())
+            .put("nutrition", detail.nutrition?.let { nutritionJson(it) } ?: JSONObject.NULL)
+    }
+
+    private fun generateTip(label: String, question: String?): String? {
+        Log.i(TAG, "step: llama started")
+        val raw = modelAccessor.generateBlocking(FoodPromptBuilder.buildPrompt(label, question))
+        Log.i(TAG, "step: llama finished")
+        return FoodPromptBuilder.validateTip(raw)
+    }
+
+    private fun safetyResponse(text: String): Response? {
+        val safety = SafetyFilter.check(text)
+        if (safety.kind == SafetyFilter.Kind.OK) return null
+        val status = if (safety.kind == SafetyFilter.Kind.URGENT) "urgent" else "refused"
+        val result = JSONObject()
+            .put("status", status)
+            .put("urgent", safety.kind == SafetyFilter.Kind.URGENT)
+            .put("reply", safety.reply)
+            .put("disclaimer", SafetyFilter.DISCLAIMER)
+        return json(Response.Status.OK, result)
+    }
+
+    private fun conditionNote(text: String): String =
+        if (text.isNotEmpty() && SafetyFilter.mentionsCondition(text)) " ${SafetyFilter.CONDITION_NOTE}" else ""
+
+    private fun joinReply(first: String, second: String?): String =
+        listOf(first.trim(), second?.trim().orEmpty()).filter { it.isNotEmpty() }.joinToString(" ")
+
+    private fun okResult(reply: String): JSONObject =
+        JSONObject().put("status", "ok").put("urgent", false).put("reply", reply).put("disclaimer", SafetyFilter.DISCLAIMER)
+
+    /** Values per 100 g, plus portion_g so callers can scale. */
+    private fun nutritionJson(n: NutritionEntry): JSONObject = JSONObject().apply {
+        put("name", n.name)
+        put("calories", n.calories.toDouble())
+        put("protein", n.protein.toDouble())
+        put("carbs", n.carbs.toDouble())
+        put("fat", n.fat.toDouble())
+        if (n.fiber != null) put("fiber", n.fiber.toDouble())
+        if (n.sugar != null) put("sugar", n.sugar.toDouble())
+        if (n.sodiumMg != null) put("sodium_mg", n.sodiumMg.toDouble())
+        put("portion_g", n.portionG.toDouble())
+    }
+
+    private fun decodeDownsampled(file: File, maxDim: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= maxDim && bounds.outHeight / (sample * 2) >= maxDim) sample *= 2
+        return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+
+    private fun readJsonBody(session: IHTTPSession): JSONObject {
+        val length = session.headers["content-length"]?.toIntOrNull() ?: 0
+        if (length <= 0) return JSONObject()
+        val bytes = ByteArray(length)
+        var read = 0
+        while (read < length) {
+            val n = session.inputStream.read(bytes, read, length - read)
+            if (n <= 0) break
+            read += n
+        }
+        return try { JSONObject(String(bytes, 0, read, Charsets.UTF_8)) } catch (e: Exception) { JSONObject() }
+    }
+
+    private inline fun withModel(block: () -> Response): Response {
+        if (!modelAccessor.isModelReady) {
+            return json(Response.Status.SERVICE_UNAVAILABLE, JSONObject().put("status", "error").put("error", "model_not_loaded"))
+        }
+        if (modelAccessor.isGenerating) {
+            return json(Response.Status.TOO_MANY_REQUESTS, JSONObject().put("status", "error").put("error", "busy"))
+        }
+        return block()
+    }
+
+    private fun userError(message: String, status: Response.Status = Response.Status.OK): Response =
+        json(status, JSONObject().put("status", "error").put("reply", message).put("disclaimer", SafetyFilter.DISCLAIMER))
+
+    private fun notFound(): Response =
+        json(Response.Status.NOT_FOUND, JSONObject().put("status", "error").put("error", "not_found"))
+
+    private fun json(status: Response.Status, body: JSONObject): Response =
+        newFixedLengthResponse(status, "application/json", body.toString())
 }

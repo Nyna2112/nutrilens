@@ -14,6 +14,8 @@ import com.example.executorchllamademo.NutritionRepository
 import com.example.executorchllamademo.NutritionEntry
 import com.example.executorchllamademo.PredictionDetail
 import com.example.executorchllamademo.FoodPromptBuilder
+import com.example.executorchllamademo.FoodMatcher
+import com.example.executorchllamademo.SafetyFilter
 import com.example.executorchllamademo.AssessModelAccessor
 import java.util.Locale
 import android.graphics.BitmapFactory
@@ -84,7 +86,8 @@ var foodAnalysisError by mutableStateOf<String?>(null)
     private set
 
 private var foodAnalysisRequestId = 0
-private var waitingForFoodDescription = false
+/** Top guesses waiting for the user to pick one (empty list = waiting for a typed description). */
+private var pendingFoodChoices: List<PredictionDetail>? = null
 
     var inputText by mutableStateOf("")
     override var isModelReady by mutableStateOf(false)
@@ -704,214 +707,206 @@ private var waitingForFoodDescription = false
         return imageList
     }
 
-    fun sendMessage() {
-        val attachedImages = _selectedImages.toList()
-        var rawPrompt = inputText.trim()
+    private val nutritionRepo by lazy { NutritionRepository(getApplication()) }
 
-        if (rawPrompt.isEmpty() && attachedImages.isNotEmpty()) {
-            rawPrompt = "What are the nutrition values for this food image?"
+    private fun addAssistantMessage(text: String) {
+        _messages.add(Message(text, false, MessageType.TEXT, promptID))
+        promptID++
+    }
+
+    /** Nutrition card built in Kotlin from the table, never from Llama. Values in the table are per 100 g. */
+    private fun nutritionCardText(detail: PredictionDetail, showConfidence: Boolean): String {
+        val foodName = detail.label.replace('_', ' ')
+        val header = if (showConfidence) {
+            "Detected food: $foodName (${(detail.confidence * 100).toInt()}% sure)"
+        } else {
+            "Food: $foodName"
         }
+        val n = detail.nutrition ?: return "$header\nNutrition data not available for this food."
+        fun portion(v: Float) = String.format(Locale.ROOT, "%.1f", v * n.portionG / 100f)
 
-        if (rawPrompt.isEmpty() && attachedImages.isEmpty()) return
-        if (isGenerating) return
+        var text = "$header\nTypical portion (${n.portionG} g): ${(n.calories * n.portionG / 100f).toInt()} kcal, " +
+            "${portion(n.protein)} g protein, ${portion(n.carbs)} g carbs, ${portion(n.fat)} g fat"
+        n.fiber?.let { text += ", ${portion(it)} g fibre" }
+        n.sugar?.let { text += ", ${portion(it)} g sugar" }
+        n.sodiumMg?.let { text += ", ${(it * n.portionG / 100f).toInt()} mg sodium" }
+        text += ".\nPer 100 g: ${n.calories} kcal, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat"
+        n.fiber?.let { text += ", $it g fibre" }
+        return "$text."
+    }
 
-        if (waitingForFoodDescription && attachedImages.isEmpty()) {
-            waitingForFoodDescription = false
-            _messages.add(Message(rawPrompt, true, MessageType.TEXT, promptID))
-            inputText = ""
-            promptID++
+    private fun choiceText(details: List<PredictionDetail>): String {
+        val lines = details.take(3).mapIndexed { i, d ->
+            "${i + 1}. ${d.label.replace('_', ' ')} (${(d.confidence * 100).toInt()}%)"
+        }
+        return "I'm not fully sure what this food is. My top guesses are:\n" + lines.joinToString("\n") +
+            "\nReply with the number of the right one, or type what the meal is."
+    }
 
-            if (isModelReady && module != null) {
-                val finalPrompt: String
-                val contextPrompt = "Meal described by user: $rawPrompt. In 2 short sentences, give general healthy-eating advice about it. Do not mention any numbers."
-                Log.d("FoodPrompt", contextPrompt)
+    /** Nutrition card + deterministic verdict + Llama's one-sentence tip + disclaimer. */
+    private fun respondAboutFood(detail: PredictionDetail, question: String?, showConfidence: Boolean) {
+        addAssistantMessage(nutritionCardText(detail, showConfidence))
+        val conditionNote = if (question != null && SafetyFilter.mentionsCondition(question)) " ${SafetyFilter.CONDITION_NOTE}" else ""
+        val verdict = FoodPromptBuilder.buildVerdict(detail) + conditionNote
 
-                if (currentSettingsFields.modelType == ModelType.LLAVA_1_5) {
-                    finalPrompt = PromptFormat.getLlavaMultimodalUserPrompt()
-                        .replace(PromptFormat.USER_PLACEHOLDER, contextPrompt)
-                } else if (currentSettingsFields.modelType == ModelType.GEMMA_3) {
-                    finalPrompt = PromptFormat.getGemmaMultimodalUserPrompt()
-                        .replace(PromptFormat.USER_PLACEHOLDER, contextPrompt)
-                } else {
-                    finalPrompt = (if (shouldAddSystemPrompt) currentSettingsFields.getFormattedSystemPrompt() else "") +
-                            currentSettingsFields.getFormattedUserPrompt(contextPrompt, thinkMode)
-                }
-                shouldAddSystemPrompt = false
-
-                resultMessage = Message("", false, MessageType.TEXT, promptID)
-                isInThinkingBlock = false
-                _messages.add(resultMessage!!)
-
-                executor.execute {
-                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
-                    ETLogging.getInstance().log("starting runnable generate() for described food response")
-                    isGenerating = true
-
-                    val generateStartTime = System.currentTimeMillis()
-                    module?.generate(finalPrompt, appSettings.maxSeqLen, this, false)
-
-                    val generateDuration = System.currentTimeMillis() - generateStartTime
-                    resultMessage?.let { msg ->
-                        msg.totalGenerationTime = generateDuration
-                        val index = _messages.indexOfLast { it === msg }
-                        if (index >= 0) {
-                            msg.appendText("\n\nThis is general guidance, not medical advice.")
-                            val updated = msg.copy()
-                            _messages[index] = updated
-                            resultMessage = updated
-                        }
-                    }
-                    isGenerating = false
-                    ETLogging.getInstance().log("Inference completed")
-                }
-            }
+        if (!isModelReady || module == null) {
+            addAssistantMessage(SafetyFilter.withDisclaimer(verdict))
             return
         }
+        runLlama(FoodPromptBuilder.buildPrompt(detail.label, question), hasImages = false, guardInput = question ?: detail.label) { raw ->
+            val tip = FoodPromptBuilder.validateTip(raw)
+            SafetyFilter.withDisclaimer(if (tip != null) "$verdict $tip" else verdict)
+        }
+    }
 
-        // Add selected images to chat
+    fun sendMessage() {
+        val attachedImages = _selectedImages.toList()
+        val typed = inputText.trim()
+        val userTyped = typed.isNotEmpty()
+        val rawPrompt = if (!userTyped && attachedImages.isNotEmpty()) "What are the nutrition values for this food image?" else typed
+
+        if (rawPrompt.isEmpty()) return
+        if (isGenerating) return
+        // Wait until the photo has been classified before sending it.
+        if (attachedImages.isNotEmpty() && isAnalyzingFood) return
+
+        val currentFoodResult = if (attachedImages.isNotEmpty()) foodAnalysisResult else null
+
         for (imageURI in attachedImages) {
             _messages.add(Message(imageURI.toString(), true, MessageType.IMAGE, 0))
         }
-
-        // Add user message
         _messages.add(Message(rawPrompt, true, MessageType.TEXT, promptID))
         inputText = ""
-
-        // Food nutrition analysis for attached image
-        val currentFoodResult = foodAnalysisResult
-        val topDetail = currentFoodResult?.details?.firstOrNull()
-
-        if (FoodPromptBuilder.needsDescription(topDetail)) {
-            clearImages()
-            showMediaSelector = false
-            promptID++
-            waitingForFoodDescription = true
-            _messages.add(Message("I’m not sure what this food is. Please describe the meal in text, for example ‘rice with chicken curry’, and I’ll give guidance from that.", false, MessageType.TEXT, promptID))
-            promptID++
-            return
-        }
-
-        if (topDetail != null) {
-            val confPct = (topDetail.confidence * 100).toInt()
-            val foodName = topDetail.label.replace('_', ' ')
-            val nutritionText = if (topDetail.nutrition != null) {
-                val n = topDetail.nutrition
-                val pCal = (n.calories * n.portionG / 100f).toInt()
-                val pProt = String.format(Locale.ROOT, "%.1f", n.protein * n.portionG / 100f)
-                val pCarbs = String.format(Locale.ROOT, "%.1f", n.carbs * n.portionG / 100f)
-                val pFat = String.format(Locale.ROOT, "%.1f", n.fat * n.portionG / 100f)
-
-                var text = "Detected food: $foodName ($confPct% sure)\nPer 100 g: ${n.calories} kcal, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat"
-                if (n.fiber != null) text += ", ${n.fiber} g fiber"
-                if (n.sugar != null) text += ", ${n.sugar} g sugar"
-                if (n.sodiumMg != null) text += ", ${n.sodiumMg} mg sodium"
-                text += ".\nTypical portion (${n.portionG} g): $pCal kcal, $pProt g protein, $pCarbs g carbs, $pFat g fat"
-
-                val pFiber = n.fiber?.let { String.format(Locale.ROOT, "%.1f", it * n.portionG / 100f) }
-                val pSugar = n.sugar?.let { String.format(Locale.ROOT, "%.1f", it * n.portionG / 100f) }
-                val pSodium = n.sodiumMg?.let { String.format(Locale.ROOT, "%.1f", it * n.portionG / 100f) }
-                if (pFiber != null) text += ", $pFiber g fiber"
-                if (pSugar != null) text += ", $pSugar g sugar"
-                if (pSodium != null) text += ", $pSodium mg sodium"
-                text += "."
-                text
-            } else {
-                "Detected food: $foodName ($confPct% sure)\nNutrition data not available for this food"
-            }
-            // Add nutrition card message into chat (built in Kotlin, not from Llama)
-            _messages.add(Message(nutritionText, false, MessageType.TEXT, promptID))
-        } else if (attachedImages.isNotEmpty()) {
-            _messages.add(Message("Nutrition data not available for this food", false, MessageType.TEXT, promptID))
-        }
-
-        // Clear selected images after adding to chat
         clearImages()
         showMediaSelector = false
         promptID++
 
-        // If LLM module is loaded and ready, also run ExecuTorch LLM inference for rich response
-        if (isModelReady && module != null) {
-            val finalPrompt: String
-            val contextPrompt = if (topDetail != null) {
-                FoodPromptBuilder.buildPrompt(topDetail)
-            } else {
-                rawPrompt.ifEmpty { "Is this a healthy meal?" }
+        // 1. Safety first: emergencies, medicine doses, diagnosis, harmful dieting.
+        if (userTyped) {
+            val safety = SafetyFilter.check(rawPrompt)
+            if (safety.kind != SafetyFilter.Kind.OK) {
+                pendingFoodChoices = null
+                addAssistantMessage(SafetyFilter.withDisclaimer(safety.reply ?: SafetyFilter.MEDICAL_REFUSAL_REPLY))
+                return
             }
+        }
 
-            Log.d("FoodPrompt", contextPrompt)
-
-            if (currentSettingsFields.modelType == ModelType.LLAVA_1_5 && attachedImages.isNotEmpty()) {
-                finalPrompt = PromptFormat.getLlavaMultimodalUserPrompt()
-                    .replace(PromptFormat.USER_PLACEHOLDER, contextPrompt)
-            } else if (currentSettingsFields.modelType == ModelType.GEMMA_3 && attachedImages.isNotEmpty()) {
-                finalPrompt = PromptFormat.getGemmaMultimodalUserPrompt()
-                    .replace(PromptFormat.USER_PLACEHOLDER, contextPrompt)
+        // 2. The user is answering "which food is it?" from a previous photo.
+        val pending = pendingFoodChoices
+        if (pending != null && attachedImages.isEmpty()) {
+            pendingFoodChoices = null
+            val pick = rawPrompt.toIntOrNull()
+            val chosen = if (pick != null && pick in 1..pending.size) {
+                pending[pick - 1]
             } else {
-                finalPrompt = (if (shouldAddSystemPrompt) currentSettingsFields.getFormattedSystemPrompt() else "") +
-                        currentSettingsFields.getFormattedUserPrompt(contextPrompt, thinkMode)
+                pending.firstOrNull { FoodMatcher.tokens(it.label) == FoodMatcher.tokens(rawPrompt) }
             }
-            shouldAddSystemPrompt = false
+            if (chosen != null) {
+                respondAboutFood(chosen, question = null, showConfidence = false)
+                return
+            }
+            val described = nutritionRepo.findInText(rawPrompt).firstOrNull()
+            if (described != null) {
+                respondAboutFood(PredictionDetail(described.name, 1f, described), question = rawPrompt, showConfidence = false)
+                return
+            }
+            // Not a pick and no known food: fall through to a normal chat answer.
+        }
 
-            resultMessage = Message("", false, MessageType.TEXT, promptID)
-            isInThinkingBlock = false
-            _messages.add(resultMessage!!)
+        // 3. Photo of a meal.
+        if (attachedImages.isNotEmpty()) {
+            val details = currentFoodResult?.details.orEmpty()
+            val top = details.firstOrNull()
+            if (top == null) {
+                pendingFoodChoices = emptyList()
+                addAssistantMessage(
+                    (foodAnalysisError ?: "I couldn't identify any food in this photo.") +
+                        " Please send a clearer photo, or type what the meal is."
+                )
+                return
+            }
+            if (FoodPromptBuilder.needsChoice(top)) {
+                pendingFoodChoices = details.take(3)
+                addAssistantMessage(choiceText(details))
+                return
+            }
+            respondAboutFood(top, question = if (userTyped) rawPrompt else null, showConfidence = true)
+            return
+        }
 
-            executor.execute {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
-                ETLogging.getInstance().log("starting runnable generate() for food response")
-                isGenerating = true
+        // 4. Text only: show nutrition if a known food is mentioned, then let Llama answer.
+        nutritionRepo.findInText(rawPrompt).firstOrNull()?.let { entry ->
+            addAssistantMessage(nutritionCardText(PredictionDetail(entry.name, 1f, entry), showConfidence = false))
+        }
+        if (!isModelReady || module == null) {
+            addAssistantMessage("Please load a model first (Settings > Load Model), then ask again.")
+            return
+        }
+        runLlama(rawPrompt, hasImages = false, guardInput = rawPrompt) { raw ->
+            SafetyFilter.withDisclaimer(raw)
+        }
+    }
 
-                val generateStartTime = System.currentTimeMillis()
-                if (ModelUtils.getModelCategory(
-                        currentSettingsFields.modelType,
-                        currentSettingsFields.backendType
-                    ) == ModelUtils.VISION_MODEL
-                ) {
-                    if (currentSettingsFields.modelType == ModelType.VOXTRAL && audioFileToPrefill != null) {
-                        prefillVoxtralAudio(audioFileToPrefill!!, finalPrompt)
-                        audioFileToPrefill = null
-                        ETLogging.getInstance().log("Running vision model inference.. prompt=(empty after audio prefill)")
-                        module?.generate("", appSettings.maxSeqLen, this, false)
-                    } else {
-                        ETLogging.getInstance().log("Running vision model inference.. prompt=$finalPrompt")
-                        module?.generate(finalPrompt, appSettings.maxSeqLen, this, false)
-                    }
-                } else if (currentSettingsFields.modelType == ModelType.LLAMA_GUARD_3) {
-                    val llamaGuardPromptForClassification =
-                        PromptFormat.getFormattedLlamaGuardPrompt(rawPrompt)
-                    ETLogging.getInstance().log("Running inference.. prompt=$llamaGuardPromptForClassification")
-                    module?.generate(
-                        llamaGuardPromptForClassification,
-                        llamaGuardPromptForClassification.length + 64,
-                        this,
-                        false
-                    )
+    /**
+     * Runs Llama in the background and streams into a new assistant message.
+     * [finish] turns the raw model output into the final text shown to the user.
+     */
+    private fun runLlama(contextPrompt: String, hasImages: Boolean, guardInput: String, finish: (String) -> String) {
+        Log.d("FoodPrompt", contextPrompt)
+        val finalPrompt = if (currentSettingsFields.modelType == ModelType.LLAVA_1_5 && hasImages) {
+            PromptFormat.getLlavaMultimodalUserPrompt().replace(PromptFormat.USER_PLACEHOLDER, contextPrompt)
+        } else if (currentSettingsFields.modelType == ModelType.GEMMA_3 && hasImages) {
+            PromptFormat.getGemmaMultimodalUserPrompt().replace(PromptFormat.USER_PLACEHOLDER, contextPrompt)
+        } else {
+            (if (shouldAddSystemPrompt) currentSettingsFields.getFormattedSystemPrompt() else "") +
+                currentSettingsFields.getFormattedUserPrompt(contextPrompt, thinkMode)
+        }
+        shouldAddSystemPrompt = false
+
+        resultMessage = Message("", false, MessageType.TEXT, promptID)
+        promptID++
+        isInThinkingBlock = false
+        _messages.add(resultMessage!!)
+
+        executor.execute {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
+            ETLogging.getInstance().log("starting runnable generate()")
+            isGenerating = true
+
+            val generateStartTime = System.currentTimeMillis()
+            if (ModelUtils.getModelCategory(
+                    currentSettingsFields.modelType,
+                    currentSettingsFields.backendType
+                ) == ModelUtils.VISION_MODEL
+            ) {
+                if (currentSettingsFields.modelType == ModelType.VOXTRAL && audioFileToPrefill != null) {
+                    prefillVoxtralAudio(audioFileToPrefill!!, finalPrompt)
+                    audioFileToPrefill = null
+                    module?.generate("", appSettings.maxSeqLen, this, false)
                 } else {
-                    ETLogging.getInstance().log("Running inference.. prompt=$finalPrompt")
                     module?.generate(finalPrompt, appSettings.maxSeqLen, this, false)
                 }
-
-                val generateDuration = System.currentTimeMillis() - generateStartTime
-                resultMessage?.let { msg ->
-                    msg.totalGenerationTime = generateDuration
-                    val index = _messages.indexOfLast { it === msg }
-                    if (index >= 0) {
-                        if (currentFoodResult != null && topDetail != null) {
-                            val verdict = FoodPromptBuilder.buildVerdict(topDetail)
-                            val validTip = FoodPromptBuilder.validateTip(msg.text)
-                            val combined = if (validTip != null) "$verdict $validTip" else verdict
-                            msg.setText("$combined\n\nThis is general guidance, not medical advice.")
-                        } else {
-                            msg.appendText("\n\nThis is general guidance, not medical advice.")
-                        }
-                        val updated = msg.copy()
-                        _messages[index] = updated
-                        resultMessage = updated
-                    }
-                }
-                isGenerating = false
-                ETLogging.getInstance().log("Inference completed")
+            } else if (currentSettingsFields.modelType == ModelType.LLAMA_GUARD_3) {
+                val guardPrompt = PromptFormat.getFormattedLlamaGuardPrompt(guardInput)
+                module?.generate(guardPrompt, guardPrompt.length + 64, this, false)
+            } else {
+                ETLogging.getInstance().log("Running inference.. prompt=$finalPrompt")
+                module?.generate(finalPrompt, appSettings.maxSeqLen, this, false)
             }
+
+            val generateDuration = System.currentTimeMillis() - generateStartTime
+            resultMessage?.let { msg ->
+                msg.totalGenerationTime = generateDuration
+                val index = _messages.indexOfLast { it === msg }
+                if (index >= 0) {
+                    msg.setText(finish(msg.text))
+                    val updated = msg.copy()
+                    _messages[index] = updated
+                    resultMessage = updated
+                }
+            }
+            isGenerating = false
+            ETLogging.getInstance().log("Inference completed")
         }
     }
 

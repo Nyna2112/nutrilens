@@ -30,7 +30,12 @@
     "fiber": 2.2,
     "sugar": 3.5,
     "sodium_mg": 640,
-    "portion_g": 120
+    "portion_g": 120,
+    "aliases": [
+      "pizza",
+      "cheese pizza",
+      "pizza slice"
+    ]
   },
   {
     "name": "New Haven-style pizza",
@@ -118,7 +123,11 @@
     "fiber": 1.5,
     "sugar": 1.0,
     "sodium_mg": 450,
-    "portion_g": 350
+    "portion_g": 350,
+    "aliases": [
+      "biryani",
+      "chicken biryani"
+    ]
   },
   {
     "name": "Fried rice",
@@ -206,7 +215,10 @@
     "fiber": 1.0,
     "sugar": 3.5,
     "sodium_mg": 540,
-    "portion_g": 250
+    "portion_g": 250,
+    "aliases": [
+      "murgh makhani"
+    ]
   },
   {
     "name": "Pancake",
@@ -217,7 +229,10 @@
     "fiber": 1.2,
     "sugar": 6.0,
     "sodium_mg": 440,
-    "portion_g": 100
+    "portion_g": 100,
+    "aliases": [
+      "hotcake"
+    ]
   },
   {
     "name": "Shahi paneer",
@@ -316,7 +331,12 @@
     "fiber": 1.2,
     "sugar": 4.5,
     "sodium_mg": 440,
-    "portion_g": 200
+    "portion_g": 200,
+    "aliases": [
+      "burger",
+      "cheeseburger",
+      "beef burger"
+    ]
   },
   {
     "name": "Hot dog",
@@ -327,7 +347,10 @@
     "fiber": 1.0,
     "sugar": 4.0,
     "sodium_mg": 810,
-    "portion_g": 120
+    "portion_g": 120,
+    "aliases": [
+      "hotdog"
+    ]
   },
   {
     "name": "Sandwich",
@@ -349,7 +372,11 @@
     "fiber": 2.2,
     "sugar": 3.0,
     "sodium_mg": 20,
-    "portion_g": 150
+    "portion_g": 150,
+    "aliases": [
+      "salad",
+      "green salad"
+    ]
   },
   {
     "name": "Omelette",
@@ -360,7 +387,10 @@
     "fiber": 0.1,
     "sugar": 0.8,
     "sodium_mg": 370,
-    "portion_g": 120
+    "portion_g": 120,
+    "aliases": [
+      "omelet"
+    ]
   },
   {
     "name": "Spaghetti",
@@ -371,7 +401,10 @@
     "fiber": 1.8,
     "sugar": 1.2,
     "sodium_mg": 5,
-    "portion_g": 200
+    "portion_g": 200,
+    "aliases": [
+      "pasta"
+    ]
   },
   {
     "name": "Sushi",
@@ -393,7 +426,10 @@
     "fiber": 1.0,
     "sugar": 0.5,
     "sodium_mg": 450,
-    "portion_g": 400
+    "portion_g": 400,
+    "aliases": [
+      "noodle soup"
+    ]
   },
   {
     "name": "Fried chicken",
@@ -448,7 +484,10 @@
     "fiber": 1.5,
     "sugar": 20.0,
     "sodium_mg": 320,
-    "portion_g": 65
+    "portion_g": 65,
+    "aliases": [
+      "donut"
+    ]
   },
   {
     "name": "Apple pie",
@@ -570,5 +609,73 @@
     "sugar": 12.0,
     "sodium_mg": 620,
     "portion_g": 200
+  },
+  {
+    "name": "French fries",
+    "calories": 312,
+    "protein": 3.4,
+    "carbs": 41.0,
+    "fat": 15.0,
+    "fiber": 3.8,
+    "sugar": 0.3,
+    "sodium_mg": 210,
+    "portion_g": 117,
+    "aliases": [
+      "fries"
+    ]
+  },
+  {
+    "name": "White rice",
+    "calories": 130,
+    "protein": 2.7,
+    "carbs": 28.0,
+    "fat": 0.3,
+    "fiber": 0.4,
+    "sugar": 0.1,
+    "sodium_mg": 1,
+    "portion_g": 158,
+    "aliases": [
+      "rice",
+      "steamed rice",
+      "plain rice",
+      "boiled rice"
+    ]
+  },
+  {
+    "name": "Apple",
+    "calories": 52,
+    "protein": 0.3,
+    "carbs": 14.0,
+    "fat": 0.2,
+    "fiber": 2.4,
+    "sugar": 10.4,
+    "sodium_mg": 1,
+    "portion_g": 182
+  },
+  {
+    "name": "Banana",
+    "calories": 89,
+    "protein": 1.1,
+    "carbs": 22.8,
+    "fat": 0.3,
+    "fiber": 2.6,
+    "sugar": 12.2,
+    "sodium_mg": 1,
+    "portion_g": 118
+  },
+  {
+    "name": "Boiled egg",
+    "calories": 155,
+    "protein": 12.6,
+    "carbs": 1.1,
+    "fat": 10.6,
+    "fiber": 0.0,
+    "sugar": 1.1,
+    "sodium_mg": 124,
+    "portion_g": 50,
+    "aliases": [
+      "egg",
+      "hard boiled egg"
+    ]
   }
 ]

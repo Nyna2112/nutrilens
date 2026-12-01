@@ -288,6 +288,8 @@ dependencies {
     }
     implementation("androidx.activity:activity:1.9.0")
     testImplementation(libs.junit)
+    // Real org.json for JVM unit tests (Android's built-in copy is only a stub there)
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.2.0")
