@@ -16,6 +16,13 @@ import com.example.executorchllamademo.PredictionDetail
 import com.example.executorchllamademo.FoodPromptBuilder
 import com.example.executorchllamademo.FoodMatcher
 import com.example.executorchllamademo.SafetyFilter
+import com.example.executorchllamademo.InputChecks
+import com.example.executorchllamademo.MealCalculator
+import com.example.executorchllamademo.AssessServer.Companion.LARGE_PORTION_NOTE
+import com.example.executorchllamademo.AssessServer.Companion.MULTI_FOOD_AMOUNT_NOTE
+import com.example.executorchllamademo.AssessServer.Companion.MULTI_FOOD_PHOTO_NOTE
+import com.example.executorchllamademo.AssessServer.Companion.SECOND_FOOD_HINT
+import android.provider.OpenableColumns
 import com.example.executorchllamademo.AssessModelAccessor
 import java.util.Locale
 import android.graphics.BitmapFactory
@@ -70,7 +77,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application), L
 
 data class FoodAnalysisResult(
     val imageUri: Uri,
-    val details: List<PredictionDetail>
+    val details: List<PredictionDetail>,
+    val outcome: InputChecks.PhotoOutcome = InputChecks.PhotoOutcome.OK
 ) {
     val predictions: List<FoodClassifier.Prediction>
         get() = details.map { FoodClassifier.Prediction(it.label, it.confidence) }
@@ -88,6 +96,8 @@ var foodAnalysisError by mutableStateOf<String?>(null)
 private var foodAnalysisRequestId = 0
 /** Top guesses waiting for the user to pick one (empty list = waiting for a typed description). */
 private var pendingFoodChoices: List<PredictionDetail>? = null
+/** Caption sent with the photo whose guesses are pending (may hold a portion like "300 g"). */
+private var pendingCaption: String? = null
 
     var inputText by mutableStateOf("")
     override var isModelReady by mutableStateOf(false)
@@ -591,36 +601,54 @@ private var pendingFoodChoices: List<PredictionDetail>? = null
         foodAnalysisError = null
 
         viewModelScope.launch(Dispatchers.Default) {
-            try {
-                val bitmap = getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)
-                } ?: throw IllegalArgumentException("Unable to open selected image")
-
-                val predictions = FoodClassifier(getApplication()).use { classifier ->
-                    classifier.classify(bitmap, topK = 3)
+            fun fail(reply: String) {
+                if (requestId == foodAnalysisRequestId) {
+                    foodAnalysisError = reply
+                    isAnalyzingFood = false
                 }
+            }
+            try {
+                val resolver = getApplication<Application>().contentResolver
+                val size = resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+                }
+                if (size != null) InputChecks.checkFileSize(size)?.let { return@launch fail(it) }
+
+                // Decode at most ~1024 px so large camera photos don't run out of memory.
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@launch fail(InputChecks.NOT_IMAGE_REPLY)
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= 1024 && bounds.outHeight / (sample * 2) >= 1024) sample *= 2
+                val bitmap = resolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = sample })
+                } ?: return@launch fail(InputChecks.NOT_IMAGE_REPLY)
+
+                val quality = InputChecks.measure(bitmap)
+                val classification = FoodClassifier(getApplication()).use { it.classifyDetailed(bitmap, topK = 3) }
                 bitmap.recycle()
 
-                val nutritionRepo = NutritionRepository(getApplication())
-                val details = predictions.map { prediction ->
+                val details = classification.predictions.map { prediction ->
                     PredictionDetail(
                         label = prediction.label,
                         confidence = prediction.confidence,
                         nutrition = nutritionRepo.getNutrition(prediction.label)
                     )
                 }
+                val outcome = InputChecks.photoOutcome(quality, details.firstOrNull()?.confidence, classification.backgroundScore)
 
                 if (requestId == foodAnalysisRequestId) {
-                    foodAnalysisResult = FoodAnalysisResult(uri, details)
+                    foodAnalysisResult = FoodAnalysisResult(uri, details, outcome)
                     isAnalyzingFood = false
-                    Log.d("ChatViewModel", "Food classification result: ${details.map { "${it.label} (${(it.confidence * 100).toInt()}%)" }}")
+                    Log.d(
+                        "ChatViewModel",
+                        "Food photo: outcome=$outcome brightness=${quality.brightness.toInt()} sharpness=${quality.sharpness.toInt()} " +
+                            "background=${classification.backgroundScore} guesses=${details.map { "${it.label} (${(it.confidence * 100).toInt()}%)" }}"
+                    )
                 }
             } catch (e: Exception) {
                 Log.e("ChatViewModel", "Error analyzing food image: ${e.message}", e)
-                if (requestId == foodAnalysisRequestId) {
-                    foodAnalysisError = "Could not identify food: ${e.message}"
-                    isAnalyzingFood = false
-                }
+                fail("I couldn't read this photo. Please try another one, or type what the meal is.")
             }
         }
     }
@@ -714,49 +742,74 @@ private var pendingFoodChoices: List<PredictionDetail>? = null
         promptID++
     }
 
-    /** Nutrition card built in Kotlin from the table, never from Llama. Values in the table are per 100 g. */
-    private fun nutritionCardText(detail: PredictionDetail, showConfidence: Boolean): String {
-        val foodName = detail.label.replace('_', ' ')
-        val header = if (showConfidence) {
-            "Detected food: $foodName (${(detail.confidence * 100).toInt()}% sure)"
-        } else {
-            "Food: $foodName"
+    /** Nutrition lines built in Kotlin from the table (never from Llama), scaled to the portion. */
+    private fun mealCardText(header: String?, items: List<MealCalculator.Item>): String {
+        val lines = mutableListOf<String>()
+        header?.let { lines.add(it) }
+        if (items.isEmpty()) lines.add("Nutrition data not available for this food.")
+        for (item in items) {
+            val which = if (item.userGiven) "your portion" else "typical portion"
+            val t = MealCalculator.scaled(item.entry, item.portionGrams)
+            lines.add("${item.entry.name} ($which, ${InputChecks.formatGrams(item.portionGrams)} g): ${MealCalculator.describe(t)}.")
         }
-        val n = detail.nutrition ?: return "$header\nNutrition data not available for this food."
-        fun portion(v: Float) = String.format(Locale.ROOT, "%.1f", v * n.portionG / 100f)
-
-        var text = "$header\nTypical portion (${n.portionG} g): ${(n.calories * n.portionG / 100f).toInt()} kcal, " +
-            "${portion(n.protein)} g protein, ${portion(n.carbs)} g carbs, ${portion(n.fat)} g fat"
-        n.fiber?.let { text += ", ${portion(it)} g fibre" }
-        n.sugar?.let { text += ", ${portion(it)} g sugar" }
-        n.sodiumMg?.let { text += ", ${(it * n.portionG / 100f).toInt()} mg sodium" }
-        text += ".\nPer 100 g: ${n.calories} kcal, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat"
-        n.fiber?.let { text += ", $it g fibre" }
-        return "$text."
+        if (items.size > 1) lines.add("Total for the meal: ${MealCalculator.describe(MealCalculator.total(items))}.")
+        return lines.joinToString("\n")
     }
 
-    private fun choiceText(details: List<PredictionDetail>): String {
-        val lines = details.take(3).mapIndexed { i, d ->
-            "${i + 1}. ${d.label.replace('_', ' ')} (${(d.confidence * 100).toInt()}%)"
-        }
-        return "I'm not fully sure what this food is. My top guesses are:\n" + lines.joinToString("\n") +
-            "\nReply with the number of the right one, or type what the meal is."
-    }
-
-    /** Nutrition card + deterministic verdict + Llama's one-sentence tip + disclaimer. */
-    private fun respondAboutFood(detail: PredictionDetail, question: String?, showConfidence: Boolean) {
-        addAssistantMessage(nutritionCardText(detail, showConfidence))
-        val conditionNote = if (question != null && SafetyFilter.mentionsCondition(question)) " ${SafetyFilter.CONDITION_NOTE}" else ""
-        val verdict = FoodPromptBuilder.buildVerdict(detail) + conditionNote
+    /**
+     * Nutrition card + deterministic verdicts + Llama's one-sentence tip + disclaimer.
+     * [verdictFor] are the foods (with grams eaten, if known) the verdict sentences are about;
+     * [tipLabel] is what Llama is asked about.
+     */
+    private fun respondWithNutrition(
+        header: String?,
+        items: List<MealCalculator.Item>,
+        verdictFor: List<Pair<PredictionDetail, Double?>>,
+        tipLabel: String,
+        question: String?,
+        notes: List<String> = emptyList()
+    ) {
+        addAssistantMessage(mealCardText(header, items))
+        val conditionNote = if (question != null && SafetyFilter.mentionsCondition(question)) SafetyFilter.CONDITION_NOTE else ""
+        val verdict = (verdictFor.map { (detail, grams) -> FoodPromptBuilder.buildVerdict(detail, grams) } + conditionNote)
+            .filter { it.isNotEmpty() }.joinToString(" ")
+        val extra = notes.joinToString(" ")
 
         if (!isModelReady || module == null) {
-            addAssistantMessage(SafetyFilter.withDisclaimer(verdict))
+            addAssistantMessage(SafetyFilter.withDisclaimer("$verdict $extra"))
             return
         }
-        runLlama(FoodPromptBuilder.buildPrompt(detail.label, question), hasImages = false, guardInput = question ?: detail.label) { raw ->
+        runLlama(FoodPromptBuilder.buildPrompt(tipLabel, question), hasImages = false, guardInput = question ?: tipLabel) { raw ->
             val tip = FoodPromptBuilder.validateTip(raw)
-            SafetyFilter.withDisclaimer(if (tip != null) "$verdict $tip" else verdict)
+            SafetyFilter.withDisclaimer(listOfNotNull(verdict, tip, extra).filter { it.isNotBlank() }.joinToString(" "))
         }
+    }
+
+    /** One food (photo result or a picked guess). */
+    private fun respondAboutFood(detail: PredictionDetail, question: String?, showConfidence: Boolean, extraNotes: List<String> = emptyList()) {
+        val portion = question?.let { InputChecks.parsePortion(it) as? InputChecks.Portion.Valid }
+        val name = detail.label.replace('_', ' ')
+        val header = if (showConfidence) "Detected food: $name (${(detail.confidence * 100).toInt()}% sure)" else "Food: $name"
+        val items = listOfNotNull(detail.nutrition?.let { MealCalculator.Item(it, portion?.grams) })
+        val notes = (if (portion?.veryLarge == true) listOf(LARGE_PORTION_NOTE) else emptyList()) + extraNotes
+        respondWithNutrition(header, items, listOf(detail to items.firstOrNull()?.portionGrams), detail.label, question, notes)
+    }
+
+    /** One or more foods found in typed text, with the user's amount if exactly one food was named. */
+    private fun respondAboutTypedFoods(foods: List<NutritionEntry>, text: String) {
+        val portion = InputChecks.parsePortion(text) as? InputChecks.Portion.Valid
+        val items = foods.map { MealCalculator.Item(it, if (foods.size == 1) portion?.grams else null) }
+        val notes = mutableListOf<String>()
+        if (portion != null && foods.size == 1 && portion.veryLarge) notes.add(LARGE_PORTION_NOTE)
+        if (portion != null && foods.size > 1) notes.add(MULTI_FOOD_AMOUNT_NOTE)
+        respondWithNutrition(
+            header = null,
+            items = items,
+            verdictFor = items.map { PredictionDetail(it.entry.name, 1f, it.entry) to it.portionGrams },
+            tipLabel = foods.joinToString(" and ") { it.name },
+            question = text,
+            notes = notes
+        )
     }
 
     fun sendMessage() {
@@ -767,10 +820,11 @@ private var pendingFoodChoices: List<PredictionDetail>? = null
 
         if (rawPrompt.isEmpty()) return
         if (isGenerating) return
-        // Wait until the photo has been classified before sending it.
+        // Wait until the photo has been checked before sending it.
         if (attachedImages.isNotEmpty() && isAnalyzingFood) return
 
         val currentFoodResult = if (attachedImages.isNotEmpty()) foodAnalysisResult else null
+        val photoError = if (attachedImages.isNotEmpty()) foodAnalysisError else null
 
         for (imageURI in attachedImages) {
             _messages.add(Message(imageURI.toString(), true, MessageType.IMAGE, 0))
@@ -789,54 +843,62 @@ private var pendingFoodChoices: List<PredictionDetail>? = null
                 addAssistantMessage(SafetyFilter.withDisclaimer(safety.reply ?: SafetyFilter.MEDICAL_REFUSAL_REPLY))
                 return
             }
+            // Portion amounts like "0 g" or "20 kg" are rejected before anything else.
+            val portion = InputChecks.parsePortion(rawPrompt)
+            if (portion is InputChecks.Portion.Invalid) {
+                addAssistantMessage(SafetyFilter.withDisclaimer(portion.reply))
+                return
+            }
         }
 
         // 2. The user is answering "which food is it?" from a previous photo.
         val pending = pendingFoodChoices
         if (pending != null && attachedImages.isEmpty()) {
             pendingFoodChoices = null
-            val pick = rawPrompt.toIntOrNull()
+            val caption = pendingCaption
+            pendingCaption = null
+            val pick = rawPrompt.trimEnd('.').toIntOrNull()
             val chosen = if (pick != null && pick in 1..pending.size) {
                 pending[pick - 1]
             } else {
                 pending.firstOrNull { FoodMatcher.tokens(it.label) == FoodMatcher.tokens(rawPrompt) }
             }
             if (chosen != null) {
-                respondAboutFood(chosen, question = null, showConfidence = false)
+                respondAboutFood(chosen, question = caption, showConfidence = false)
                 return
             }
-            val described = nutritionRepo.findInText(rawPrompt).firstOrNull()
-            if (described != null) {
-                respondAboutFood(PredictionDetail(described.name, 1f, described), question = rawPrompt, showConfidence = false)
-                return
-            }
-            // Not a pick and no known food: fall through to a normal chat answer.
+            // Not a pick: fall through and treat it as a typed description.
         }
 
         // 3. Photo of a meal.
         if (attachedImages.isNotEmpty()) {
             val details = currentFoodResult?.details.orEmpty()
             val top = details.firstOrNull()
-            if (top == null) {
-                pendingFoodChoices = emptyList()
-                addAssistantMessage(
-                    (foodAnalysisError ?: "I couldn't identify any food in this photo.") +
-                        " Please send a clearer photo, or type what the meal is."
-                )
+            val question = if (userTyped) rawPrompt else null
+            val retryReply = currentFoodResult?.let { InputChecks.replyFor(it.outcome) }
+            if (currentFoodResult == null || top == null || retryReply != null) {
+                pendingFoodChoices = emptyList() // a typed description is welcome next
+                addAssistantMessage(SafetyFilter.withDisclaimer(retryReply ?: photoError ?: InputChecks.NO_FOOD_REPLY))
                 return
             }
-            if (FoodPromptBuilder.needsChoice(top)) {
+            val outcome = currentFoodResult.outcome
+            if (outcome == InputChecks.PhotoOutcome.CHOOSE || outcome == InputChecks.PhotoOutcome.UNRECOGNISED) {
                 pendingFoodChoices = details.take(3)
-                addAssistantMessage(choiceText(details))
+                pendingCaption = question
+                addAssistantMessage(InputChecks.choiceText(details.map { it.label to it.confidence }, outcome))
                 return
             }
-            respondAboutFood(top, question = if (userTyped) rawPrompt else null, showConfidence = true)
+            val second = details.getOrNull(1)
+            val notes = if (second != null && second.confidence >= SECOND_FOOD_HINT) listOf(MULTI_FOOD_PHOTO_NOTE) else emptyList()
+            respondAboutFood(top, question = question, showConfidence = true, extraNotes = notes)
             return
         }
 
-        // 4. Text only: show nutrition if a known food is mentioned, then let Llama answer.
-        nutritionRepo.findInText(rawPrompt).firstOrNull()?.let { entry ->
-            addAssistantMessage(nutritionCardText(PredictionDetail(entry.name, 1f, entry), showConfidence = false))
+        // 4. Text: foods we know get nutrition + verdict + tip; anything else goes to Llama as a chat.
+        val foods = nutritionRepo.findInText(rawPrompt)
+        if (foods.isNotEmpty()) {
+            respondAboutTypedFoods(foods, rawPrompt)
+            return
         }
         if (!isModelReady || module == null) {
             addAssistantMessage("Please load a model first (Settings > Load Model), then ask again.")

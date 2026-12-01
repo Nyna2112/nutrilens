@@ -7,26 +7,53 @@ import relay
 
 
 class FormatTests(unittest.TestCase):
-    def test_nutrition_scaled_to_portion_and_includes_fibre(self):
-        n = {"name": "Samosa", "calories": 262, "protein": 6, "carbs": 31, "fat": 13, "fiber": 3.0, "portion_g": 150}
-        self.assertEqual(
-            relay.format_nutrition(n),
-            "Typical portion (150 g): 393 kcal, 9 g protein, 46.5 g carbs, 19.5 g fat, 4.5 g fibre.",
-        )
+    samosa = {
+        "name": "Samosa", "portion_g": 150.0, "portion_source": "typical",
+        "portion_nutrition": {"calories": 393, "protein": 9, "carbs": 46.5, "fat": 19.5, "fiber": 4.5},
+    }
+    rice = {
+        "name": "White rice", "portion_g": 300.0, "portion_source": "user",
+        "portion_nutrition": {"calories": 390, "protein": 8.1, "carbs": 84, "fat": 0.9, "fiber": 1.2},
+    }
 
-    def test_zero_portion_falls_back_to_100g(self):
-        n = {"calories": 100, "protein": 1, "carbs": 1, "fat": 1, "portion_g": 0}
-        self.assertTrue(relay.format_nutrition(n).startswith("Typical portion (100 g): 100 kcal"))
+    def test_item_line_shows_portion_and_fibre(self):
+        self.assertEqual(
+            relay.format_item(self.samosa),
+            "Samosa (typical portion, 150 g): 393 kcal, 9 g protein, 46.5 g carbs, 19.5 g fat, 4.5 g fibre.",
+        )
+        self.assertTrue(relay.format_item(self.rice).startswith("White rice (your portion, 300 g): 390 kcal"))
+
+    def test_several_foods_show_total(self):
+        reply = relay.build_reply({
+            "status": "ok", "reply": "Tip.", "items": [self.samosa, self.rice],
+            "total": {"calories": 783, "protein": 17.1, "carbs": 130.5, "fat": 20.4, "fiber": 5.7},
+        })
+        self.assertIn("Samosa (typical portion", reply)
+        self.assertIn("White rice (your portion", reply)
+        self.assertIn("Total for the meal: 783 kcal", reply)
+
+    def test_single_food_has_no_total_line(self):
+        reply = relay.build_reply({"status": "ok", "food": "Samosa", "confidence": 0.9, "items": [self.samosa], "reply": "Tip."})
+        self.assertIn("Food: Samosa (90% sure)", reply)
+        self.assertNotIn("Total", reply)
+
+    def test_retry_shows_only_advice_and_disclaimer(self):
+        reply = relay.build_reply({"status": "retry", "reason": "too_dark", "reply": "Too dark."})
+        self.assertEqual(reply, "Too dark.\n\n" + relay.DISCLAIMER)
 
     def test_every_reply_ends_with_disclaimer(self):
         for data in (
-            {"status": "ok", "food": "Samosa", "confidence": 0.8, "nutrition": None, "reply": "Tip."},
+            {"status": "ok", "food": "Samosa", "confidence": 0.8, "items": [], "reply": "Tip."},
+            {"status": "retry", "reply": "Blurry."},
             {"status": "urgent", "reply": "Call emergency services."},
             {"status": "refused", "reply": "Ask a doctor."},
             {"status": "error", "reply": "That file is empty."},
             {"status": "ok", "reply": "General answer."},
         ):
             self.assertTrue(relay.build_reply(data).endswith(relay.DISCLAIMER), data)
+
+    def test_choice_uses_phone_wording_when_given(self):
+        self.assertEqual(relay.build_reply({"status": "choose", "reply": "Phone text", "candidates": []}), "Phone text")
 
     def test_choice_lists_top_three(self):
         reply = relay.build_reply({"status": "choose", "candidates": [

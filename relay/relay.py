@@ -76,19 +76,18 @@ def _fmt(value: float) -> str:
     return f"{value:.1f}".rstrip("0").rstrip(".")
 
 
-def format_nutrition(n: dict) -> str:
-    """Server values are per 100 g; show them scaled to the typical portion."""
-    portion_g = n.get("portion_g", 100) or 100
-    scale = portion_g / 100.0
-    parts = [
-        f"{int(round(n.get('calories', 0) * scale))} kcal",
-        f"{_fmt(n.get('protein', 0) * scale)} g protein",
-        f"{_fmt(n.get('carbs', 0) * scale)} g carbs",
-        f"{_fmt(n.get('fat', 0) * scale)} g fat",
-    ]
-    if n.get("fiber") is not None:
-        parts.append(f"{_fmt(n['fiber'] * scale)} g fibre")
-    return f"Typical portion ({int(portion_g)} g): " + ", ".join(parts) + "."
+def format_amounts(t: dict) -> str:
+    """t holds values already scaled to the portion (calories, protein, carbs, fat, fiber)."""
+    return (
+        f"{int(round(t.get('calories', 0)))} kcal, {_fmt(t.get('protein', 0))} g protein, "
+        f"{_fmt(t.get('carbs', 0))} g carbs, {_fmt(t.get('fat', 0))} g fat, {_fmt(t.get('fiber', 0))} g fibre"
+    )
+
+
+def format_item(item: dict) -> str:
+    grams = _fmt(item.get("portion_g", 0))
+    which = "your portion" if item.get("portion_source") == "user" else "typical portion"
+    return f"{item.get('name', '')} ({which}, {grams} g): {format_amounts(item.get('portion_nutrition', {}))}."
 
 
 def format_choice(candidates: list) -> str:
@@ -106,20 +105,21 @@ def format_choice(candidates: list) -> str:
 def build_reply(data: dict) -> str:
     status = data.get("status", "ok")
     if status == "choose":
-        return format_choice(data.get("candidates", []))
+        # The phone sends the wording (it differs when the photo may not show food at all).
+        return data.get("reply") or format_choice(data.get("candidates", []))
 
     parts = []
     if status == "ok":
         food = data.get("food")
+        items = data.get("items") or []
         if food:
             conf = data.get("confidence")
             label = food.replace("_", " ")
             parts.append(f"Food: {label} ({int(conf * 100)}% sure)" if conf is not None and conf < 1 else f"Food: {label}")
-        nutrition = data.get("nutrition")
-        if isinstance(nutrition, dict):
-            if not food:
-                parts.append(f"Food: {nutrition.get('name', '')}")
-            parts.append(format_nutrition(nutrition))
+        if items:
+            parts.append("\n".join(format_item(i) for i in items))
+            if len(items) > 1 and isinstance(data.get("total"), dict):
+                parts.append(f"Total for the meal: {format_amounts(data['total'])}.")
         elif food:
             parts.append("Nutrition data is not available for this food.")
 

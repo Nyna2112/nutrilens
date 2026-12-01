@@ -31,12 +31,20 @@ object FoodPromptBuilder {
             "Do not mention calories, fat, sugar, numbers, medicines, or whether it is healthy or unhealthy."
     }
 
-    fun buildVerdict(topDetail: PredictionDetail): String {
+    /** A single portion above this many kcal is called out even if the food itself is moderate. */
+    const val LARGE_MEAL_KCAL = 800.0
+
+    /**
+     * Verdict from the nutrition table (per 100 g), never from Llama.
+     * [portionGrams] is the amount eaten, if known; a very large amount makes the meal "high in calories".
+     */
+    fun buildVerdict(topDetail: PredictionDetail, portionGrams: Double? = null): String {
         val foodName = formatFoodName(topDetail.label)
         val n = topDetail.nutrition ?: return "I don’t have nutrition data for this food."
+        val portionKcal = portionGrams?.let { n.calories * it / 100.0 }
 
         val highs = mutableListOf<String>()
-        if (n.calories > 250) highs.add("high in calories")
+        if (n.calories > 250 || (portionKcal != null && portionKcal > LARGE_MEAL_KCAL)) highs.add("high in calories")
         if (n.sugar != null && n.sugar > 15f) highs.add("high in sugar")
         if (n.fat > 17f) highs.add("high in fat")
 

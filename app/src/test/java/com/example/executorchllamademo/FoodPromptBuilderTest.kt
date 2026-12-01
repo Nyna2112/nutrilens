@@ -30,6 +30,15 @@ class FoodPromptBuilderTest {
     }
 
     @Test
+    fun verdict_flagsAHugePortionOfAModerateFood() {
+        val biryani = NutritionEntry("Hyderabadi biryani", 170, 8f, 22f, 6f, 1.5f, 2f, 400f, 350)
+        val detail = PredictionDetail("Hyderabadi biryani", 1f, biryani)
+        assertTrue(FoodPromptBuilder.buildVerdict(detail, 350.0).contains("fairly moderate")) // 595 kcal
+        assertTrue(FoodPromptBuilder.buildVerdict(detail, 2000.0).contains("high in calories")) // 3400 kcal
+        assertTrue(FoodPromptBuilder.buildVerdict(detail).contains("fairly moderate"))
+    }
+
+    @Test
     fun prompt_includesQuestionSafely() {
         val prompt = FoodPromptBuilder.buildPrompt("Butter_chicken", "Is this \"ok\" for\nlunch?")
         assertTrue(prompt.startsWith("Food: Butter chicken. The user says:"))

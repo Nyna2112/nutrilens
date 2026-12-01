@@ -65,10 +65,18 @@ class FoodClassifier(context: Context) : Closeable {
         }
     }
 
+    /** Top food guesses plus the model's "__background__" (not food) score. */
+    data class Classification(
+        val predictions: List<Prediction>,
+        val backgroundScore: Float
+    )
+
     /**
      * Classify a bitmap. The model expects 192x192 RGB uint8 input.
      */
-    fun classify(bitmap: Bitmap, topK: Int = 3): List<Prediction> {
+    fun classify(bitmap: Bitmap, topK: Int = 3): List<Prediction> = classifyDetailed(bitmap, topK).predictions
+
+    fun classifyDetailed(bitmap: Bitmap, topK: Int = 3): Classification {
         val resized = Bitmap.createScaledBitmap(bitmap, 192, 192, true)
 
         try {
@@ -90,7 +98,10 @@ class FoodClassifier(context: Context) : Closeable {
             val output = Array(1) { ByteArray(2024) }
             interpreter.run(input, output)
 
-            return output[0]
+            val backgroundIndex = labels.indexOf("__background__")
+            val backgroundScore = if (backgroundIndex >= 0) (output[0][backgroundIndex].toInt() and 0xFF) / 256.0f else 0f
+
+            val predictions = output[0]
                 .mapIndexed { index, raw ->
                     val probability = (raw.toInt() and 0xFF) / 256.0f
                     Prediction(
@@ -105,6 +116,7 @@ class FoodClassifier(context: Context) : Closeable {
                 }
                 .sortedByDescending { it.confidence }
                 .take(min(topK.coerceAtLeast(1), 10))
+            return Classification(predictions, backgroundScore)
         } finally {
             if (resized !== bitmap) resized.recycle()
         }
