@@ -8,7 +8,13 @@
     "fiber": 2.0,
     "sugar": 3.0,
     "sodium_mg": 620,
-    "portion_g": 150
+    "portion_g": 150,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": null,
+    "swap_group": "main"
   },
   {
     "name": "St. Louis-style pizza",
@@ -19,7 +25,13 @@
     "fiber": 1.8,
     "sugar": 2.5,
     "sodium_mg": 590,
-    "portion_g": 140
+    "portion_g": 140,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": null,
+    "swap_group": "main"
   },
   {
     "name": "New York-style pizza",
@@ -35,7 +47,13 @@
       "pizza",
       "cheese pizza",
       "pizza slice"
-    ]
+    ],
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": null,
+    "swap_group": "main"
   },
   {
     "name": "New Haven-style pizza",
@@ -46,7 +64,13 @@
     "fiber": 2.0,
     "sugar": 3.0,
     "sodium_mg": 610,
-    "portion_g": 130
+    "portion_g": 130,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": null,
+    "swap_group": "main"
   },
   {
     "name": "California-style pizza",
@@ -57,7 +81,13 @@
     "fiber": 2.5,
     "sugar": 3.2,
     "sodium_mg": 530,
-    "portion_g": 140
+    "portion_g": 140,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": null,
+    "swap_group": "main"
   },
   {
     "name": "Pizza bagel",
@@ -68,7 +98,13 @@
     "fiber": 1.5,
     "sugar": 3.0,
     "sodium_mg": 580,
-    "portion_g": 100
+    "portion_g": 100,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": null,
+    "swap_group": "snack"
   },
   {
     "name": "Detroit-style pizza",
@@ -79,7 +115,13 @@
     "fiber": 2.1,
     "sugar": 3.3,
     "sodium_mg": 650,
-    "portion_g": 150
+    "portion_g": 150,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": null,
+    "swap_group": "main"
   },
   {
     "name": "Quad City-style pizza",
@@ -90,7 +132,13 @@
     "fiber": 1.9,
     "sugar": 2.8,
     "sodium_mg": 600,
-    "portion_g": 140
+    "portion_g": 140,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": null,
+    "swap_group": "main"
   },
   {
     "name": "Neapolitan pizza",
@@ -101,7 +149,13 @@
     "fiber": 2.0,
     "sugar": 3.0,
     "sodium_mg": 500,
-    "portion_g": 180
+    "portion_g": 180,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": true,
+    "swap_group": "main"
   },
   {
     "name": "Samosa",
@@ -112,7 +166,12 @@
     "fiber": 3.0,
     "sugar": 2.0,
     "sodium_mg": 410,
-    "portion_g": 100
+    "portion_g": 100,
+    "allergens": [
+      "gluten"
+    ],
+    "vegetarian": true,
+    "swap_group": "snack"
   },
   {
     "name": "Hyderabadi biryani",
@@ -127,7 +186,12 @@
     "aliases": [
       "biryani",
       "chicken biryani"
-    ]
+    ],
+    "allergens": [
+      "dairy"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Fried rice",
@@ -138,7 +202,12 @@
     "fiber": 1.2,
     "sugar": 1.5,
     "sodium_mg": 460,
-    "portion_g": 200
+    "portion_g": 200,
+    "allergens": [
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "American fried rice",
@@ -149,7 +218,13 @@
     "fiber": 1.3,
     "sugar": 2.0,
     "sodium_mg": 480,
-    "portion_g": 200
+    "portion_g": 200,
+    "allergens": [
+      "egg",
+      "gluten"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Kimchi fried rice",
@@ -160,7 +235,13 @@
     "fiber": 2.0,
     "sugar": 2.5,
     "sodium_mg": 620,
-    "portion_g": 200
+    "portion_g": 200,
+    "allergens": [
+      "egg",
+      "gluten"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Yangzhou fried rice",
@@ -171,7 +252,13 @@
     "fiber": 1.4,
     "sugar": 1.5,
     "sodium_mg": 470,
-    "portion_g": 200
+    "portion_g": 200,
+    "allergens": [
+      "egg",
+      "shellfish"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Thai fried rice",
@@ -182,7 +269,13 @@
     "fiber": 1.3,
     "sugar": 2.2,
     "sodium_mg": 490,
-    "portion_g": 200
+    "portion_g": 200,
+    "allergens": [
+      "egg",
+      "fish"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Hokkien fried rice",
@@ -193,7 +286,13 @@
     "fiber": 1.5,
     "sugar": 1.8,
     "sodium_mg": 510,
-    "portion_g": 200
+    "portion_g": 200,
+    "allergens": [
+      "egg",
+      "shellfish"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Idli",
@@ -204,7 +303,10 @@
     "fiber": 2.5,
     "sugar": 0.5,
     "sodium_mg": 280,
-    "portion_g": 100
+    "portion_g": 100,
+    "allergens": [],
+    "vegetarian": true,
+    "swap_group": "snack"
   },
   {
     "name": "Butter chicken",
@@ -218,7 +320,12 @@
     "portion_g": 250,
     "aliases": [
       "murgh makhani"
-    ]
+    ],
+    "allergens": [
+      "dairy"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Pancake",
@@ -232,7 +339,14 @@
     "portion_g": 100,
     "aliases": [
       "hotcake"
-    ]
+    ],
+    "allergens": [
+      "gluten",
+      "dairy",
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "breakfast"
   },
   {
     "name": "Shahi paneer",
@@ -243,7 +357,13 @@
     "fiber": 1.5,
     "sugar": 4.0,
     "sodium_mg": 450,
-    "portion_g": 250
+    "portion_g": 250,
+    "allergens": [
+      "dairy",
+      "nuts"
+    ],
+    "vegetarian": true,
+    "swap_group": "main"
   },
   {
     "name": "Palak paneer",
@@ -254,7 +374,12 @@
     "fiber": 3.0,
     "sugar": 2.0,
     "sodium_mg": 420,
-    "portion_g": 250
+    "portion_g": 250,
+    "allergens": [
+      "dairy"
+    ],
+    "vegetarian": true,
+    "swap_group": "main"
   },
   {
     "name": "Dal makhani",
@@ -265,7 +390,12 @@
     "fiber": 4.0,
     "sugar": 2.0,
     "sodium_mg": 380,
-    "portion_g": 250
+    "portion_g": 250,
+    "allergens": [
+      "dairy"
+    ],
+    "vegetarian": true,
+    "swap_group": "main"
   },
   {
     "name": "Dal bhat",
@@ -276,7 +406,10 @@
     "fiber": 3.0,
     "sugar": 1.0,
     "sodium_mg": 300,
-    "portion_g": 300
+    "portion_g": 300,
+    "allergens": [],
+    "vegetarian": true,
+    "swap_group": "main"
   },
   {
     "name": "Rajma",
@@ -287,7 +420,10 @@
     "fiber": 6.0,
     "sugar": 1.5,
     "sodium_mg": 350,
-    "portion_g": 250
+    "portion_g": 250,
+    "allergens": [],
+    "vegetarian": true,
+    "swap_group": "main"
   },
   {
     "name": "Chole bhature",
@@ -298,7 +434,13 @@
     "fiber": 5.0,
     "sugar": 3.0,
     "sodium_mg": 520,
-    "portion_g": 300
+    "portion_g": 300,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": true,
+    "swap_group": "main"
   },
   {
     "name": "Gulab jamun",
@@ -309,7 +451,13 @@
     "fiber": 0.5,
     "sugar": 48.0,
     "sodium_mg": 80,
-    "portion_g": 100
+    "portion_g": 100,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": true,
+    "swap_group": "sweet"
   },
   {
     "name": "Jalebi",
@@ -320,7 +468,12 @@
     "fiber": 0.2,
     "sugar": 60.0,
     "sodium_mg": 40,
-    "portion_g": 100
+    "portion_g": 100,
+    "allergens": [
+      "gluten"
+    ],
+    "vegetarian": true,
+    "swap_group": "sweet"
   },
   {
     "name": "Hamburger",
@@ -336,7 +489,12 @@
       "burger",
       "cheeseburger",
       "beef burger"
-    ]
+    ],
+    "allergens": [
+      "gluten"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Hot dog",
@@ -350,7 +508,12 @@
     "portion_g": 120,
     "aliases": [
       "hotdog"
-    ]
+    ],
+    "allergens": [
+      "gluten"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Sandwich",
@@ -361,7 +524,12 @@
     "fiber": 2.0,
     "sugar": 3.5,
     "sodium_mg": 600,
-    "portion_g": 150
+    "portion_g": 150,
+    "allergens": [
+      "gluten"
+    ],
+    "vegetarian": null,
+    "swap_group": "main"
   },
   {
     "name": "Garden salad",
@@ -376,7 +544,10 @@
     "aliases": [
       "salad",
       "green salad"
-    ]
+    ],
+    "allergens": [],
+    "vegetarian": true,
+    "swap_group": "side"
   },
   {
     "name": "Omelette",
@@ -390,7 +561,12 @@
     "portion_g": 120,
     "aliases": [
       "omelet"
-    ]
+    ],
+    "allergens": [
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "breakfast"
   },
   {
     "name": "Spaghetti",
@@ -404,7 +580,12 @@
     "portion_g": 200,
     "aliases": [
       "pasta"
-    ]
+    ],
+    "allergens": [
+      "gluten"
+    ],
+    "vegetarian": true,
+    "swap_group": "main"
   },
   {
     "name": "Sushi",
@@ -415,7 +596,12 @@
     "fiber": 0.8,
     "sugar": 3.0,
     "sodium_mg": 320,
-    "portion_g": 200
+    "portion_g": 200,
+    "allergens": [
+      "fish"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Ramen",
@@ -429,7 +615,13 @@
     "portion_g": 400,
     "aliases": [
       "noodle soup"
-    ]
+    ],
+    "allergens": [
+      "gluten",
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Fried chicken",
@@ -440,7 +632,12 @@
     "fiber": 0.5,
     "sugar": 0.2,
     "sodium_mg": 580,
-    "portion_g": 150
+    "portion_g": 150,
+    "allergens": [
+      "gluten"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "Fried ice cream",
@@ -451,7 +648,14 @@
     "fiber": 0.5,
     "sugar": 22.0,
     "sodium_mg": 110,
-    "portion_g": 120
+    "portion_g": 120,
+    "allergens": [
+      "gluten",
+      "dairy",
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "sweet"
   },
   {
     "name": "Pound cake",
@@ -462,7 +666,14 @@
     "fiber": 1.0,
     "sugar": 32.0,
     "sodium_mg": 290,
-    "portion_g": 80
+    "portion_g": 80,
+    "allergens": [
+      "gluten",
+      "dairy",
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "sweet"
   },
   {
     "name": "Cupcake",
@@ -473,7 +684,14 @@
     "fiber": 0.8,
     "sugar": 38.0,
     "sodium_mg": 220,
-    "portion_g": 70
+    "portion_g": 70,
+    "allergens": [
+      "gluten",
+      "dairy",
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "sweet"
   },
   {
     "name": "Doughnut",
@@ -487,7 +705,14 @@
     "portion_g": 65,
     "aliases": [
       "donut"
-    ]
+    ],
+    "allergens": [
+      "gluten",
+      "dairy",
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "sweet"
   },
   {
     "name": "Apple pie",
@@ -498,7 +723,13 @@
     "fiber": 1.8,
     "sugar": 18.0,
     "sodium_mg": 230,
-    "portion_g": 125
+    "portion_g": 125,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": true,
+    "swap_group": "sweet"
   },
   {
     "name": "Frozen banana",
@@ -509,7 +740,12 @@
     "fiber": 2.6,
     "sugar": 12.0,
     "sodium_mg": 1,
-    "portion_g": 120
+    "portion_g": 120,
+    "allergens": [
+      "dairy"
+    ],
+    "vegetarian": true,
+    "swap_group": "sweet"
   },
   {
     "name": "Aloo paratha",
@@ -520,7 +756,13 @@
     "fiber": 3.5,
     "sugar": 1.5,
     "sodium_mg": 380,
-    "portion_g": 150
+    "portion_g": 150,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": true,
+    "swap_group": "breakfast"
   },
   {
     "name": "Mughlai paratha",
@@ -531,7 +773,13 @@
     "fiber": 2.0,
     "sugar": 2.0,
     "sodium_mg": 490,
-    "portion_g": 200
+    "portion_g": 200,
+    "allergens": [
+      "gluten",
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "breakfast"
   },
   {
     "name": "Cheese fries",
@@ -542,7 +790,12 @@
     "fiber": 3.5,
     "sugar": 0.5,
     "sodium_mg": 680,
-    "portion_g": 150
+    "portion_g": 150,
+    "allergens": [
+      "dairy"
+    ],
+    "vegetarian": true,
+    "swap_group": "side"
   },
   {
     "name": "Home fries",
@@ -553,7 +806,10 @@
     "fiber": 2.5,
     "sugar": 0.8,
     "sodium_mg": 320,
-    "portion_g": 140
+    "portion_g": 140,
+    "allergens": [],
+    "vegetarian": true,
+    "swap_group": "side"
   },
   {
     "name": "Dahi vada",
@@ -564,7 +820,12 @@
     "fiber": 2.0,
     "sugar": 6.0,
     "sodium_mg": 310,
-    "portion_g": 150
+    "portion_g": 150,
+    "allergens": [
+      "dairy"
+    ],
+    "vegetarian": true,
+    "swap_group": "snack"
   },
   {
     "name": "Apple crisp",
@@ -575,7 +836,13 @@
     "fiber": 2.4,
     "sugar": 24.0,
     "sodium_mg": 160,
-    "portion_g": 130
+    "portion_g": 130,
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "vegetarian": true,
+    "swap_group": "sweet"
   },
   {
     "name": "Apple cake",
@@ -586,7 +853,14 @@
     "fiber": 1.5,
     "sugar": 28.0,
     "sodium_mg": 240,
-    "portion_g": 100
+    "portion_g": 100,
+    "allergens": [
+      "gluten",
+      "dairy",
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "sweet"
   },
   {
     "name": "Apple strudel",
@@ -597,7 +871,15 @@
     "fiber": 1.8,
     "sugar": 19.0,
     "sodium_mg": 210,
-    "portion_g": 110
+    "portion_g": 110,
+    "allergens": [
+      "gluten",
+      "dairy",
+      "egg",
+      "nuts"
+    ],
+    "vegetarian": false,
+    "swap_group": "sweet"
   },
   {
     "name": "Orange chicken",
@@ -608,7 +890,13 @@
     "fiber": 1.0,
     "sugar": 12.0,
     "sodium_mg": 620,
-    "portion_g": 200
+    "portion_g": 200,
+    "allergens": [
+      "gluten",
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "main"
   },
   {
     "name": "French fries",
@@ -622,7 +910,10 @@
     "portion_g": 117,
     "aliases": [
       "fries"
-    ]
+    ],
+    "allergens": [],
+    "vegetarian": true,
+    "swap_group": "side"
   },
   {
     "name": "White rice",
@@ -639,7 +930,10 @@
       "steamed rice",
       "plain rice",
       "boiled rice"
-    ]
+    ],
+    "allergens": [],
+    "vegetarian": true,
+    "swap_group": "side"
   },
   {
     "name": "Apple",
@@ -650,7 +944,10 @@
     "fiber": 2.4,
     "sugar": 10.4,
     "sodium_mg": 1,
-    "portion_g": 182
+    "portion_g": 182,
+    "allergens": [],
+    "vegetarian": true,
+    "swap_group": "sweet"
   },
   {
     "name": "Banana",
@@ -661,7 +958,10 @@
     "fiber": 2.6,
     "sugar": 12.2,
     "sodium_mg": 1,
-    "portion_g": 118
+    "portion_g": 118,
+    "allergens": [],
+    "vegetarian": true,
+    "swap_group": "sweet"
   },
   {
     "name": "Boiled egg",
@@ -676,6 +976,11 @@
     "aliases": [
       "egg",
       "hard boiled egg"
-    ]
+    ],
+    "allergens": [
+      "egg"
+    ],
+    "vegetarian": false,
+    "swap_group": "breakfast"
   }
 ]

@@ -42,11 +42,40 @@ class InputChecksTest {
     }
 
     @Test
-    fun weakGuesses_areUnrecognised() {
+    fun weakGuesses_areANonFoodItem_withNoTopThree() {
         // Real scores from the phone: a laptop screen got "Udon 31%", a room photo "Gyro 4%".
-        assertEquals(PhotoOutcome.UNRECOGNISED, InputChecks.photoOutcome(good, 0.04f, 0f))
-        assertEquals(PhotoOutcome.UNRECOGNISED, InputChecks.photoOutcome(good, 0.31f, 0f))
-        assertEquals(PhotoOutcome.UNRECOGNISED, InputChecks.photoOutcome(good, 0.3499f, 0f))
+        assertEquals(PhotoOutcome.NO_FOOD, InputChecks.photoOutcome(good, 0.04f, 0f))
+        assertEquals(PhotoOutcome.NO_FOOD, InputChecks.photoOutcome(good, 0.31f, 0f))
+        assertEquals(PhotoOutcome.NO_FOOD, InputChecks.photoOutcome(good, 0.3499f, 0f))
+        val reply = InputChecks.replyFor(PhotoOutcome.NO_FOOD)!!
+        assertTrue(reply.startsWith("This looks like a non-food item"))
+        assertTrue(!reply.contains("1."))
+    }
+
+    @Test
+    fun objectModelDecidesFoodWhenFoodModelIsWeak() {
+        // Weak food guess but the object model sees a plate/dish: food the model can't name -> top 3.
+        assertEquals(PhotoOutcome.CHOOSE, InputChecks.photoOutcome(good, 0.10f, 0f, foodSceneScore = 0.40f))
+        // Weak food guess and the object model sees no food (laptop, room): non-food item.
+        assertEquals(PhotoOutcome.NO_FOOD, InputChecks.photoOutcome(good, 0.31f, 0f, foodSceneScore = 0.02f))
+        // A reasonable food guess is still food even if the object model misses it.
+        assertEquals(PhotoOutcome.CHOOSE, InputChecks.photoOutcome(good, 0.45f, 0f, foodSceneScore = 0.0f))
+        // Confident food model: OK whatever the object model says.
+        assertEquals(PhotoOutcome.OK, InputChecks.photoOutcome(good, 0.80f, 0f, foodSceneScore = 0.0f))
+        // Exactly at the threshold counts as food.
+        assertEquals(PhotoOutcome.CHOOSE, InputChecks.photoOutcome(good, 0.05f, 0f, InputChecks.FOOD_SCENE_AT_LEAST))
+    }
+
+    @Test
+    fun foodScenes_allLabelsExistInTheBundledLabelFile() {
+        val labels = java.io.File("src/main/assets/object_labels.txt").readLines()
+        assertEquals(1001, labels.size)
+        val missing = FoodScenes.LABELS - labels.toSet()
+        assertTrue("missing: $missing", missing.isEmpty())
+        val idx = FoodScenes.indicesIn(labels)
+        assertEquals(FoodScenes.LABELS.size, idx.size)
+        val probs = FloatArray(1001).also { it[labels.indexOf("pizza")] = 0.5f; it[labels.indexOf("plate")] = 0.2f; it[labels.indexOf("laptop")] = 0.3f }
+        assertEquals(0.7f, FoodScenes.score(probs, idx), 0.0001f)
     }
 
     @Test
@@ -62,14 +91,12 @@ class InputChecksTest {
             .forEach { assertTrue(it.name, !InputChecks.replyFor(it).isNullOrBlank()) }
         assertNull(InputChecks.replyFor(PhotoOutcome.OK))
         assertNull(InputChecks.replyFor(PhotoOutcome.CHOOSE))
-        assertNull(InputChecks.replyFor(PhotoOutcome.UNRECOGNISED))
 
-        val guesses = listOf("Udon" to 0.31f, "Sushi" to 0.12f, "Ramen" to 0.08f, "Extra" to 0.01f)
-        val unsure = InputChecks.choiceText(guesses, PhotoOutcome.UNRECOGNISED)
-        assertTrue(unsure.startsWith(InputChecks.UNRECOGNISED_HEADER))
-        assertTrue(unsure.contains("1. Udon (31%)") && unsure.contains("3. Ramen (8%)") && !unsure.contains("Extra"))
-        assertTrue(unsure.contains("no food in the photo"))
-        assertTrue(InputChecks.choiceText(guesses, PhotoOutcome.CHOOSE).startsWith(InputChecks.CHOOSE_HEADER))
+        val guesses = listOf("Samosa" to 0.45f, "Pakora" to 0.12f, "Kachori" to 0.08f, "Extra" to 0.01f)
+        val text = InputChecks.choiceText(guesses)
+        assertTrue(text.startsWith(InputChecks.CHOOSE_HEADER))
+        assertTrue(text.contains("1. Samosa (45%)") && text.contains("3. Kachori (8%)") && !text.contains("Extra"))
+        assertTrue(text.contains("\n\n" + InputChecks.CHOOSE_FOOTER))
     }
 
     // ---------- File size ----------

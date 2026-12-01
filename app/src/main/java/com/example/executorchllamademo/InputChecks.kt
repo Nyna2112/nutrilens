@@ -20,10 +20,19 @@ object InputChecks {
     const val BLURRY_BELOW = 50.0
 
     /**
-     * Below this, the top guess is too weak to trust: the photo may not show food at all.
-     * Measured on the phone: screens/rooms scored 4-31%, clear dishes the model knows score 60%+.
+     * Below this, the photo is treated as a non-food item (no top-3 guesses are offered).
+     * Measured on the phone: a laptop, screens and a room scored 4-31%; clear dishes the model knows score 60%+.
+     * Food the model finds very hard can also land here, so the reply invites the user to type the meal.
      */
     const val WEAK_GUESS_BELOW = 0.35f
+
+    /**
+     * If the general object model ([ObjectClassifier]) gives food-related classes at least this much
+     * in total, the photo shows food even when the food model's guess is weak (so the top-3 pick is offered).
+     * Measured on the phone: all 11 non-food photos (screenshots, laptop, room) scored exactly 0;
+     * food photos mostly scored 0.03-0.40 (some heavily cropped/blurred bowls scored lower).
+     */
+    const val FOOD_SCENE_AT_LEAST = 0.03f
     /**
      * If the model's "background" (not food) score is at least this, say no food was found.
      * Note: the bundled model gave 0 for every photo tested, so in practice [WEAK_GUESS_BELOW] does the work.
@@ -35,17 +44,16 @@ object InputChecks {
     const val DARK_REPLY = "This photo looks too dark for me to see the food. Please take another photo in better light."
     const val BRIGHT_REPLY = "This photo looks too bright or washed out. Please take another photo without direct glare."
     const val BLURRY_REPLY = "This photo looks blurry. Please hold the phone steady and take a clearer photo of the meal."
-    const val NO_FOOD_REPLY = "I couldn't find any food in this photo. Please send a photo of a meal, or type what you ate."
+    const val NO_FOOD_REPLY =
+        "This looks like a non-food item, so I can't give nutrition for it. Please send a photo of your meal. " +
+            "If it is food, type what it is (for example \"rice and dal\")."
     const val CHOOSE_HEADER = "I'm not fully sure what this food is. My top guesses are:"
-    const val UNRECOGNISED_HEADER = "I couldn't clearly recognise food in this photo. If it is a meal, it might be one of these:"
     const val CHOOSE_FOOTER = "Reply with the number of the right one, or type what the meal is."
-    const val UNRECOGNISED_FOOTER =
-        "Reply with the number if one is right, or type what the meal is (for example \"rice and dal\"). If there is no food in the photo, please send a photo of your meal."
     const val EMPTY_FILE_REPLY = "That file is empty. Please send the photo again."
     const val TOO_LARGE_REPLY = "That file is too large (over 10 MB). Please send a smaller photo."
     const val NOT_IMAGE_REPLY = "That doesn't look like a photo I can open. Please send a JPG or PNG image."
 
-    enum class PhotoOutcome { OK, TOO_DARK, TOO_BRIGHT, BLURRY, NO_FOOD, UNRECOGNISED, CHOOSE }
+    enum class PhotoOutcome { OK, TOO_DARK, TOO_BRIGHT, BLURRY, NO_FOOD, CHOOSE }
 
     fun replyFor(outcome: PhotoOutcome): String? = when (outcome) {
         PhotoOutcome.TOO_DARK -> DARK_REPLY
@@ -55,14 +63,13 @@ object InputChecks {
         else -> null
     }
 
-    /** Top-3 list shown for CHOOSE and UNRECOGNISED photos. */
-    fun choiceText(guesses: List<Pair<String, Float>>, outcome: PhotoOutcome): String {
-        val unsure = outcome == PhotoOutcome.UNRECOGNISED
+    /** Top-3 list shown only for CHOOSE (food the model isn't sure about, 35-60%). */
+    fun choiceText(guesses: List<Pair<String, Float>>): String {
         val lines = guesses.take(3).mapIndexed { i, (label, conf) ->
             "${i + 1}. ${label.replace('_', ' ')} (${(conf * 100).toInt()}%)"
         }
-        return (if (unsure) UNRECOGNISED_HEADER else CHOOSE_HEADER) + "\n" + lines.joinToString("\n") +
-            "\n" + (if (unsure) UNRECOGNISED_FOOTER else CHOOSE_FOOTER)
+        // Blank line before the footer so markdown chat bubbles don't merge it into item 3.
+        return CHOOSE_HEADER + "\n" + lines.joinToString("\n") + "\n\n" + CHOOSE_FOOTER
     }
 
     /** Checks file size before decoding. Returns an error reply, or null if the size is fine. */
@@ -75,10 +82,15 @@ object InputChecks {
     /**
      * Decides what to do with a classified photo, in order:
      * dark/bright -> not food -> blurry (only if the model is also unsure)
-     * -> weak guesses (may not be food; still offer top 3) -> pick from top 3 -> OK.
+     * -> weak guesses (non-food item, no top 3) -> pick from top 3 (food, 35-60%) -> OK.
      * Blur alone never rejects a confident result, so smooth foods like soup still work.
      */
-    fun photoOutcome(quality: Quality?, topConfidence: Float?, backgroundScore: Float): PhotoOutcome {
+    fun photoOutcome(
+        quality: Quality?,
+        topConfidence: Float?,
+        backgroundScore: Float,
+        foodSceneScore: Float? = null
+    ): PhotoOutcome {
         if (quality != null && quality.brightness < DARK_BELOW) return PhotoOutcome.TOO_DARK
         if (quality != null && quality.brightness > OVEREXPOSED_ABOVE) return PhotoOutcome.TOO_BRIGHT
         val top = topConfidence ?: 0f
@@ -86,7 +98,10 @@ object InputChecks {
         val unsure = top < FoodPromptBuilder.CONFIDENT_THRESHOLD
         if (unsure && quality != null && quality.sharpness < BLURRY_BELOW) return PhotoOutcome.BLURRY
         if (topConfidence == null) return PhotoOutcome.NO_FOOD
-        if (top < WEAK_GUESS_BELOW) return PhotoOutcome.UNRECOGNISED
+        // Food if the object model sees food, or the food model has a reasonable guess.
+        // Without the object model (null) only the food model's guess strength is used.
+        val looksLikeFood = top >= WEAK_GUESS_BELOW || (foodSceneScore != null && foodSceneScore >= FOOD_SCENE_AT_LEAST)
+        if (!looksLikeFood) return PhotoOutcome.NO_FOOD
         if (unsure) return PhotoOutcome.CHOOSE
         return PhotoOutcome.OK
     }

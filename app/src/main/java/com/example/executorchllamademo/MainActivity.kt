@@ -35,7 +35,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.io.File
 import com.example.executorchllamademo.ui.screens.ChatScreen
 import com.example.executorchllamademo.ui.theme.LlamaDemoTheme
 import com.example.executorchllamademo.ui.viewmodel.ChatViewModel
@@ -70,6 +72,9 @@ class MainActivity : ComponentActivity() {
         setupGalleryPicker()
         setupCameraRoll()
         setupSpeechRecognizer()
+        // Same instance that viewModel() returns inside setContent (activity-scoped).
+        chatViewModel = ViewModelProvider(this)[ChatViewModel::class.java]
+        handleShareIntent(intent)
 
         setContent {
             val isDarkTheme = when (appearanceMode) {
@@ -131,6 +136,41 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    /**
+     * "Share -> Check this meal" from WhatsApp or the gallery. The image is copied into the app's
+     * cache (the sharing app's permission is temporary) and analysed straight away.
+     */
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("image/") != true) return
+        @Suppress("DEPRECATION")
+        val source: Uri = (if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+        }) ?: return
+        val caption = intent.getStringExtra(Intent.EXTRA_TEXT)
+        try {
+            val dir = File(cacheDir, "shared_in").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val target = File(dir, "shared_${System.currentTimeMillis()}.jpg")
+            contentResolver.openInputStream(source)?.use { input ->
+                target.outputStream().use { input.copyTo(it) }
+            } ?: return
+            chatViewModel?.receiveSharedImage(Uri.fromFile(target), caption)
+        } catch (e: Exception) {
+            Log.e("ShareIn", "Could not read shared image: ${e.message}", e)
+            chatViewModel?.addSystemMessage("I couldn't open the shared photo. Please try sharing it again, or pick it from the gallery.")
+        }
+        // Don't handle the same share again after a rotation or resume.
+        intent.action = Intent.ACTION_MAIN
     }
 
     private fun setupSpeechRecognizer() {

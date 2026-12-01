@@ -1,5 +1,8 @@
+import hashlib
+import hmac
 import os
 import re
+import secrets
 import sys
 import time
 import threading
@@ -26,9 +29,38 @@ PHONE_BASE_URL = ASSESS_URL.rsplit("/", 1)[0]
 DISCLAIMER = "This is general advice, not medical advice."
 UNREACHABLE = "I can't reach the analysis phone right now. Please try again later."
 GREETING = (
-    "Hi! Send me a photo of your meal (you can add a question as the caption), "
-    "or type a question about food and nutrition."
+    "Hi! Send me a photo of your meal (you can add a caption like \"large\", \"half plate\" or \"300 g\"), "
+    "or type a question about food and nutrition.\n\n"
+    "To personalise my advice, tell me things like \"my goal is weight loss\", \"I'm vegetarian\" "
+    "or \"I'm allergic to nuts\". Send \"my profile\" to see it or \"reset my profile\" to clear it."
 )
+
+
+def _load_salt() -> bytes:
+    """Secret salt for user ids. Kept in relay/.user_salt (gitignored) so ids stay stable between runs."""
+    env = os.getenv("USER_ID_SALT")
+    if env:
+        return env.encode()
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".user_salt")
+    try:
+        with open(path, "rb") as f:
+            salt = f.read().strip()
+            if salt:
+                return salt
+    except FileNotFoundError:
+        pass
+    salt = secrets.token_hex(32).encode()
+    with open(path, "wb") as f:
+        f.write(salt)
+    return salt
+
+
+USER_SALT = _load_salt()
+
+
+def user_id(sender: str) -> str:
+    """One-way id for a WhatsApp number. The phone keys profiles by this, never by the number itself."""
+    return "wa_" + hmac.new(USER_SALT, sender.encode(), hashlib.sha256).hexdigest()[:32]
 CHOICE_TTL_SECONDS = 10 * 60
 
 processed_message_ids = set()
@@ -86,7 +118,7 @@ def format_amounts(t: dict) -> str:
 
 def format_item(item: dict) -> str:
     grams = _fmt(item.get("portion_g", 0))
-    which = "your portion" if item.get("portion_source") == "user" else "typical portion"
+    which = item.get("portion_label") or ("your portion" if item.get("portion_source") == "user" else "typical portion")
     return f"{item.get('name', '')} ({which}, {grams} g): {format_amounts(item.get('portion_nutrition', {}))}."
 
 
@@ -168,13 +200,14 @@ def handle_text(sender: str, text: str) -> str:
     if text.lower().strip(" !.") in {"hi", "hello", "hey", "help", "start", "menu"}:
         return GREETING
     try:
+        uid = user_id(sender)
         entry = take_choice(sender)
         if entry:
             label = resolve_choice(text, entry)
             if label:
-                return build_reply(call_phone("/food", json_body={"label": label, "question": entry["question"]}))
+                return build_reply(call_phone("/food", json_body={"label": label, "question": entry["question"], "user": uid}))
             # Not a pick: treat the text as the user's description of the meal.
-        return build_reply(call_phone("/describe", json_body={"text": text}))
+        return build_reply(call_phone("/describe", json_body={"text": text, "user": uid}))
     except RuntimeError as e:
         return str(e)
 
@@ -184,7 +217,9 @@ def handle_image(sender: str, img_bytes: bytes, caption: str) -> str:
         return "That photo was empty. Please send it again."
     try:
         files = {"image": ("image.jpg", img_bytes, "image/jpeg")}
-        data = {"question": caption} if caption else {}
+        data = {"user": user_id(sender)}
+        if caption:
+            data["question"] = caption
         result = call_phone("/assess", files=files, data=data)
         if result.get("status") == "choose":
             remember_choice(sender, result.get("candidates", []), caption)

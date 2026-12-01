@@ -91,13 +91,39 @@ class ChoiceTests(unittest.TestCase):
         relay.remember_choice("u2", [{"label": "Samosa"}, {"label": "Pakora"}], "is this ok for lunch?")
         with mock.patch.object(relay, "call_phone", return_value={"status": "ok", "food": "Pakora", "reply": "Tip."}) as call:
             relay.handle_text("u2", "2")
-        call.assert_called_once_with("/food", json_body={"label": "Pakora", "question": "is this ok for lunch?"})
+        call.assert_called_once_with(
+            "/food", json_body={"label": "Pakora", "question": "is this ok for lunch?", "user": relay.user_id("u2")}
+        )
 
     def test_non_pick_goes_to_describe(self):
         relay.remember_choice("u3", [{"label": "Samosa"}], "")
         with mock.patch.object(relay, "call_phone", return_value={"status": "ok", "reply": "x"}) as call:
             relay.handle_text("u3", "it was dal and rice")
-        call.assert_called_once_with("/describe", json_body={"text": "it was dal and rice"})
+        call.assert_called_once_with("/describe", json_body={"text": "it was dal and rice", "user": relay.user_id("u3")})
+
+
+class ProfileAndPortionTests(unittest.TestCase):
+    def test_user_id_is_stable_one_way_and_per_sender(self):
+        a1, a2, b = relay.user_id("919876543210"), relay.user_id("919876543210"), relay.user_id("447700900123")
+        self.assertEqual(a1, a2)
+        self.assertNotEqual(a1, b)
+        self.assertTrue(a1.startswith("wa_"))
+        self.assertNotIn("9876543210", a1)
+
+    def test_image_sends_user_and_caption(self):
+        with mock.patch.object(relay, "call_phone", return_value={"status": "ok", "reply": "x"}) as call:
+            relay.handle_image("u7", b"jpg", "large")
+        _, kwargs = call.call_args
+        self.assertEqual(kwargs["data"], {"user": relay.user_id("u7"), "question": "large"})
+
+    def test_item_uses_portion_label_from_phone(self):
+        item = {"name": "Samosa", "portion_g": 150.0, "portion_source": "size", "portion_label": "large portion",
+                "portion_nutrition": {"calories": 393, "protein": 9, "carbs": 46.5, "fat": 19.5, "fiber": 4.5}}
+        self.assertTrue(relay.format_item(item).startswith("Samosa (large portion, 150 g)"))
+
+    def test_greeting_explains_profile(self):
+        self.assertIn("allergic to nuts", relay.GREETING)
+        self.assertIn("half plate", relay.GREETING)
 
 
 class InputTests(unittest.TestCase):

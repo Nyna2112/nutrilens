@@ -23,10 +23,34 @@ object MealCalculator {
         }
     }
 
-    /** One food on the plate. [grams] null means "use the typical portion". */
-    data class Item(val entry: NutritionEntry, val grams: Double? = null) {
-        val portionGrams: Double get() = grams ?: entry.portionG.toDouble()
-        val userGiven: Boolean get() = grams != null
+    /**
+     * One food on the plate. Exact [grams] win over a [size] word; neither means the typical portion.
+     */
+    data class Item(
+        val entry: NutritionEntry,
+        val grams: Double? = null,
+        val size: PortionAnalyser.Size? = null
+    ) {
+        val portionGrams: Double
+            get() = grams ?: size?.let { PortionAnalyser.grams(it, entry.portionG) } ?: entry.portionG.toDouble()
+
+        /** True when the user said how much (grams or a size word). */
+        val userGiven: Boolean get() = grams != null || size != null
+
+        /** "your portion", "large portion" or "typical portion". */
+        val portionLabel: String
+            get() = when {
+                grams != null -> "your portion"
+                size != null -> size.label
+                else -> "typical portion"
+            }
+
+        val source: String
+            get() = when {
+                grams != null -> "user"
+                size != null -> "size"
+                else -> "typical"
+            }
     }
 
     fun scaled(entry: NutritionEntry, grams: Double): Totals {
@@ -40,8 +64,14 @@ object MealCalculator {
         )
     }
 
+    fun scaled(item: Item): Totals = scaled(item.entry, item.portionGrams)
+
     fun total(items: List<Item>): Totals =
-        items.fold(Totals.ZERO) { acc, item -> acc + scaled(item.entry, item.portionGrams) }
+        items.fold(Totals.ZERO) { acc, item -> acc + scaled(item) }
+
+    /** "Samosa (large portion, 150 g): 393 kcal, ..." */
+    fun line(item: Item): String =
+        "${item.entry.name} (${item.portionLabel}, ${InputChecks.formatGrams(item.portionGrams)} g): ${describe(scaled(item))}."
 
     /** "393 kcal, 9 g protein, 46.5 g carbs, 19.5 g fat, 4.5 g fibre" */
     fun describe(t: Totals): String =

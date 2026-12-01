@@ -60,7 +60,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.executorchllamademo.ShareCard
 import com.example.executorchllamademo.ui.components.ChatInput
+import com.example.executorchllamademo.ui.components.MealActions
 import com.example.executorchllamademo.ui.components.MessageItem
 import com.example.executorchllamademo.ui.theme.LocalAppColors
 import com.example.executorchllamademo.ui.viewmodel.ChatViewModel
@@ -272,6 +274,24 @@ fun ChatScreen(
                     }
                 }
             }
+
+            // Portion analyser + share, for the latest meal answer
+            val meal = viewModel.lastMeal
+            MealActions(
+                visible = meal != null && meal.items.isNotEmpty(),
+                selected = meal?.items?.firstOrNull()?.takeIf { it.grams == null }?.size,
+                enabled = !viewModel.isGenerating,
+                onSizeClick = { viewModel.resizeLastMeal(it) },
+                onShareClick = {
+                    viewModel.shareCardData()?.let { data ->
+                        try {
+                            ShareCard.share(context, data)
+                        } catch (e: Exception) {
+                            Log.e("ShareCard", "Share failed: ${e.message}", e)
+                        }
+                    }
+                }
+            )
 
             // Chat input
             ChatInput(

@@ -15,7 +15,13 @@ data class NutritionEntry(
     /** Typical portion in grams. All other values are per 100 g. */
     val portionG: Int,
     /** Other names for the same food, e.g. "burger" for "Hamburger". */
-    val aliases: List<String> = emptyList()
+    val aliases: List<String> = emptyList(),
+    /** Allergens the dish often contains (keys of HealthProfile.Allergen), e.g. "gluten". */
+    val allergens: Set<String> = emptySet(),
+    /** true = no meat, fish or egg; false = usually contains them; null = varies. */
+    val vegetarian: Boolean? = null,
+    /** Foods in the same group can be swapped for each other (e.g. "side", "sweet"). */
+    val swapGroup: String? = null
 )
 
 class NutritionRepository(context: Context) {
@@ -43,7 +49,12 @@ class NutritionRepository(context: Context) {
                         portionG = obj.getInt("portion_g"),
                         aliases = obj.optJSONArray("aliases")?.let { arr ->
                             (0 until arr.length()).map { arr.getString(it) }
-                        } ?: emptyList()
+                        } ?: emptyList(),
+                        allergens = obj.optJSONArray("allergens")?.let { arr ->
+                            (0 until arr.length()).map { arr.getString(it) }.toSet()
+                        } ?: emptySet(),
+                        vegetarian = if (obj.has("vegetarian") && !obj.isNull("vegetarian")) obj.getBoolean("vegetarian") else null,
+                        swapGroup = obj.optString("swap_group", "").ifEmpty { null }
                     )
                 )
             }

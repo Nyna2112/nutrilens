@@ -67,7 +67,6 @@ class AssessServer(
         const val MAX_TEXT_CHARS = 300
         /** A second photo guess at least this strong hints there may be more than one food. */
         const val SECOND_FOOD_HINT = 0.20f
-        const val LARGE_PORTION_NOTE = "That is a very large portion, so consider sharing it or saving some for later."
         const val MULTI_FOOD_PHOTO_NOTE =
             "If your plate has more than one food, type them (for example \"rice and dal\") for a full breakdown."
         const val MULTI_FOOD_AMOUNT_NOTE =
@@ -75,6 +74,7 @@ class AssessServer(
     }
 
     private val nutritionRepo by lazy { NutritionRepository(context) }
+    private val profileStore by lazy { ProfileStore(context) }
 
     init {
         setTempFileManagerFactory(AndroidTempFileManagerFactory(context.cacheDir))
@@ -102,39 +102,40 @@ class AssessServer(
 
     // ---- Endpoints ----
 
-    /** Text message from the user. */
+    /** Text message from the user (may also be a profile command like "I'm allergic to nuts"). */
     private fun handleDescribe(body: JSONObject): Response {
         val text = body.optString("text", "").trim().take(MAX_TEXT_CHARS)
         if (text.isEmpty()) return userError("Please type a question about your food or send a meal photo.")
+        val user = userId(body.optString("user", ""))
 
         safetyResponse(text)?.let { return it }
-        val portion = InputChecks.parsePortion(text)
-        if (portion is InputChecks.Portion.Invalid) return userError(portion.reply)
+        val (profile, confirmation) = profileStore.handle(user, text)
+        val choice = PortionAnalyser.resolve(text)
+        if (choice is PortionAnalyser.Choice.Invalid) return userError(choice.reply)
 
-        val foods = nutritionRepo.findInText(text)
-        val conditionNote = conditionNote(text)
+        // "allergic to eggs" should update the profile, not look up "Boiled egg".
+        val searchText = if (confirmation != null) ProfileStore.withoutAllergenWords(text) else text
+        val foods = nutritionRepo.findInText(searchText)
 
         if (foods.isEmpty()) {
+            if (confirmation != null) {
+                return json(Response.Status.OK, okResult(confirmation).put("items", JSONArray()).put("profile", profile.describe()))
+            }
             // No known food: free answer from Llama, kept short.
             val prompt = "Answer this food or nutrition question in at most 3 short, friendly sentences. " +
-                "Do not give medicine doses and do not diagnose any illness. Question: \"${text.replace("\"", " ")}\""
+                "Do not give medicine doses and do not diagnose any illness. ${profile.promptContext()} " +
+                "Question: \"${text.replace("\"", " ")}\""
             val answer = modelAccessor.generateBlocking(prompt).trim().take(600)
-            val reply = joinReply(answer.ifEmpty { "Sorry, I couldn't come up with an answer. Please try asking in a different way." }, conditionNote)
+            val reply = joinReply(answer.ifEmpty { "Sorry, I couldn't come up with an answer. Please try asking in a different way." }, conditionNote(text))
             return json(Response.Status.OK, okResult(reply).put("items", JSONArray()))
         }
 
-        val valid = portion as? InputChecks.Portion.Valid
-        val items = foods.map { MealCalculator.Item(it, if (foods.size == 1) valid?.grams else null) }
-        val notes = mutableListOf<String>()
-        if (valid != null && foods.size == 1 && valid.veryLarge) notes.add(LARGE_PORTION_NOTE)
-        if (valid != null && foods.size > 1) notes.add(MULTI_FOOD_AMOUNT_NOTE)
-
-        val verdicts = items.joinToString(" ") {
-            FoodPromptBuilder.buildVerdict(PredictionDetail(it.entry.name, 1f, it.entry), it.portionGrams)
-        }
-        val tip = generateTip(foods.joinToString(" and ") { it.name }, text)
-        val reply = joinReply(verdicts + conditionNote, tip, *notes.toTypedArray())
-
+        // An amount or size word applies only when exactly one food was named.
+        val items = foods.map { if (foods.size == 1) PortionAnalyser.item(it, choice) else MealCalculator.Item(it) }
+        val notes = if (foods.size > 1 && choice != PortionAnalyser.Choice.Typical) listOf(MULTI_FOOD_AMOUNT_NOTE) else emptyList()
+        val advice = MealAdvisor.advise(items, nutritionRepo.getAllEntries(), profile, text, extraNotes = notes)
+        val tip = generateTip(foods.joinToString(" and ") { it.name }, text, profile)
+        val reply = listOfNotNull(confirmation, advice.compose(tip)).joinToString("\n")
         return json(Response.Status.OK, mealResult(reply, items))
     }
 
@@ -144,11 +145,12 @@ class AssessServer(
         if (label.isEmpty()) return userError("Please tell me which food it is.")
         val question = body.optString("question", "").trim().take(MAX_TEXT_CHARS)
         if (question.isNotEmpty()) safetyResponse(question)?.let { return it }
-        val portion = InputChecks.parsePortion(question)
-        if (portion is InputChecks.Portion.Invalid) return userError(portion.reply)
+        val choice = PortionAnalyser.resolve(question)
+        if (choice is PortionAnalyser.Choice.Invalid) return userError(choice.reply)
+        val profile = profileStore.get(userId(body.optString("user", "")))
 
         val nutrition = nutritionRepo.getNutrition(label) ?: nutritionRepo.findInText(label).firstOrNull()
-        return json(Response.Status.OK, foodResult(label, 1f, nutrition, question, portion as? InputChecks.Portion.Valid))
+        return json(Response.Status.OK, foodResult(label, 1f, nutrition, question, choice, profile))
     }
 
     /** Meal photo (multipart field "image"), optional "question" caption. */
@@ -163,10 +165,15 @@ class AssessServer(
         @Suppress("DEPRECATION")
         val question = (session.parms["question"] ?: "").trim().take(MAX_TEXT_CHARS)
 
+        @Suppress("DEPRECATION")
+        val user = userId(session.parms["user"] ?: "")
+
         // Cheap checks first: caption safety, caption portion, file size.
         if (question.isNotEmpty()) safetyResponse(question)?.let { return it }
-        val portion = InputChecks.parsePortion(question)
-        if (portion is InputChecks.Portion.Invalid) return userError(portion.reply)
+        val choice = PortionAnalyser.resolve(question)
+        if (choice is PortionAnalyser.Choice.Invalid) return userError(choice.reply)
+        // A caption can also update the profile ("I'm vegetarian, is this ok?").
+        val (profile, confirmation) = profileStore.handle(user, question)
 
         val uploadedPath = files["image"] ?: files["file"] ?: files.values.firstOrNull()
             ?: return userError("Please attach a meal photo.", Response.Status.BAD_REQUEST)
@@ -184,7 +191,12 @@ class AssessServer(
                 PredictionDetail(it.label, it.confidence, nutritionRepo.getNutrition(it.label))
             }
             val top = details.firstOrNull()
-            val outcome = InputChecks.photoOutcome(quality, top?.confidence, classification.backgroundScore)
+            // Food / non-food check, only needed when the food model isn't confident.
+            val scene = if ((top?.confidence ?: 0f) < FoodPromptBuilder.CONFIDENT_THRESHOLD) {
+                ObjectClassifier(context).use { it.analyse(bitmap) }
+            } else null
+            val foodScene = scene?.foodScore
+            val outcome = InputChecks.photoOutcome(quality, top?.confidence, classification.backgroundScore, foodScene)
             Log.i(
                 TAG,
                 "photo: brightness=${"%.1f".format(quality.brightness)} sharpness=${"%.1f".format(quality.sharpness)} " +
@@ -198,6 +210,8 @@ class AssessServer(
                 .put("brightness", Math.round(quality.brightness * 10) / 10.0)
                 .put("sharpness", Math.round(quality.sharpness * 10) / 10.0)
                 .put("background", classification.backgroundScore.toDouble())
+                .put("food_scene", foodScene?.toDouble() ?: JSONObject.NULL)
+                .put("scene_top", JSONArray(scene?.top.orEmpty().map { "${it.first} ${"%.2f".format(it.second)}" }))
                 .put("outcome", outcome.name.lowercase())
 
             InputChecks.replyFor(outcome)?.let { reply ->
@@ -210,11 +224,10 @@ class AssessServer(
                     .put("checks", checks)
                 return json(Response.Status.OK, result)
             }
-            if (outcome == InputChecks.PhotoOutcome.CHOOSE || outcome == InputChecks.PhotoOutcome.UNRECOGNISED) {
+            if (outcome == InputChecks.PhotoOutcome.CHOOSE) {
                 val result = JSONObject()
                     .put("status", "choose")
-                    .put("unsure", outcome == InputChecks.PhotoOutcome.UNRECOGNISED)
-                    .put("reply", InputChecks.choiceText(details.map { it.label to it.confidence }, outcome))
+                    .put("reply", InputChecks.choiceText(details.map { it.label to it.confidence }))
                     .put("candidates", foodsJson)
                     .put("question", question)
                     .put("disclaimer", SafetyFilter.DISCLAIMER)
@@ -222,11 +235,10 @@ class AssessServer(
                 return json(Response.Status.OK, result)
             }
 
-            val result = foodResult(top!!.label, top.confidence, top.nutrition, question, portion as? InputChecks.Portion.Valid)
             val second = details.getOrNull(1)
-            if (second != null && second.confidence >= SECOND_FOOD_HINT) {
-                result.put("reply", joinReply(result.getString("reply"), MULTI_FOOD_PHOTO_NOTE))
-            }
+            val notes = if (second != null && second.confidence >= SECOND_FOOD_HINT) listOf(MULTI_FOOD_PHOTO_NOTE) else emptyList()
+            val result = foodResult(top!!.label, top.confidence, top.nutrition, question, choice, profile, notes)
+            confirmation?.let { result.put("reply", it + "\n" + result.getString("reply")) }
             return json(Response.Status.OK, result.put("foods", foodsJson).put("checks", checks))
         } finally {
             bitmap?.recycle()
@@ -235,20 +247,22 @@ class AssessServer(
 
     // ---- Shared building blocks ----
 
-    /** One food: nutrition for the portion + deterministic verdict + validated Llama tip. */
+    /** One food: nutrition for the portion + warnings, verdict, goal note, swap (all deterministic) + Llama tip. */
     private fun foodResult(
         label: String,
         confidence: Float,
         nutrition: NutritionEntry?,
         question: String,
-        portion: InputChecks.Portion.Valid?
+        choice: PortionAnalyser.Choice,
+        profile: HealthProfile,
+        extraNotes: List<String> = emptyList()
     ): JSONObject {
-        val detail = PredictionDetail(label, confidence, nutrition)
-        val notes = mutableListOf<String>()
-        if (portion != null && portion.veryLarge) notes.add(LARGE_PORTION_NOTE)
-        val verdict = FoodPromptBuilder.buildVerdict(detail, portion?.grams ?: nutrition?.portionG?.toDouble()) + conditionNote(question)
-        val reply = joinReply(verdict, generateTip(label, question.ifEmpty { null }), *notes.toTypedArray())
-        val items = listOfNotNull(nutrition?.let { MealCalculator.Item(it, portion?.grams) })
+        val items = listOfNotNull(nutrition?.let { PortionAnalyser.item(it, choice) })
+        val advice = MealAdvisor.advise(
+            items, nutritionRepo.getAllEntries(), profile, question,
+            unknownFood = PredictionDetail(label, confidence, nutrition), extraNotes = extraNotes
+        )
+        val reply = advice.compose(generateTip(label, question.ifEmpty { null }, profile))
         return mealResult(reply, items)
             .put("food", label)
             .put("confidence", confidence.toDouble())
@@ -261,7 +275,8 @@ class AssessServer(
             JSONObject()
                 .put("name", item.entry.name)
                 .put("portion_g", item.portionGrams)
-                .put("portion_source", if (item.userGiven) "user" else "typical")
+                .put("portion_source", item.source)
+                .put("portion_label", item.portionLabel)
                 .put("per_100g", nutritionJson(item.entry))
                 .put("portion_nutrition", totalsJson(t))
         })
@@ -272,9 +287,11 @@ class AssessServer(
         return result
     }
 
-    private fun generateTip(label: String, question: String?): String? {
+    private fun userId(raw: String): String = raw.trim().ifEmpty { ProfileStore.DEFAULT_WHATSAPP_USER }
+
+    private fun generateTip(label: String, question: String?, profile: HealthProfile): String? {
         Log.i(TAG, "step: llama started")
-        val raw = modelAccessor.generateBlocking(FoodPromptBuilder.buildPrompt(label, question))
+        val raw = modelAccessor.generateBlocking(FoodPromptBuilder.buildPrompt(label, question, profile.promptContext()))
         Log.i(TAG, "step: llama finished")
         return FoodPromptBuilder.validateTip(raw)
     }

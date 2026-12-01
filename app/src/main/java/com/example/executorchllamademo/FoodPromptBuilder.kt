@@ -19,14 +19,15 @@ object FoodPromptBuilder {
      * Prompt for Llama's one-sentence tip. The user's question (already safety-checked)
      * is included so the tip can be personalised.
      */
-    fun buildPrompt(foodLabel: String, question: String? = null): String {
+    fun buildPrompt(foodLabel: String, question: String? = null, profileContext: String = ""): String {
         val label = foodLabel.replace('_', ' ')
         val q = question
             ?.replace(Regex("[\"\\n\\r]"), " ")
             ?.trim()
             ?.take(200)
             .orEmpty()
-        val context = if (q.isNotEmpty()) " The user says: \"$q\"." else ""
+        val context = (if (q.isNotEmpty()) " The user says: \"$q\"." else "") +
+            (if (profileContext.isNotBlank()) " ${profileContext.trim()}" else "")
         return "Food: $label.$context Give one short, friendly tip about eating it in a balanced diet, in one sentence. " +
             "Do not mention calories, fat, sugar, numbers, medicines, or whether it is healthy or unhealthy."
     }
