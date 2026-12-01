@@ -331,11 +331,10 @@ fun MediaPreview(
     ) {
         // Food detection status badge
         if (isAnalyzingFood) {
-            Text(
-                text = "🔍 Identifying food item...",
-                fontSize = 12.sp,
-                color = appColors.textOnNavBar.copy(alpha = 0.8f),
-                modifier = Modifier.padding(bottom = 4.dp)
+            TypingIndicator(
+                steps = listOf("Looking at your photo…", "Checking it is food…"),
+                textColor = appColors.textOnNavBar,
+                modifier = Modifier.padding(bottom = 6.dp)
             )
         } else if (foodAnalysisResult?.details?.isNotEmpty() == true) {
             Column(modifier = Modifier.padding(bottom = 4.dp)) {
@@ -380,6 +379,13 @@ fun MediaPreview(
                                 .clip(RoundedCornerShape(8.dp)),
                             contentScale = ContentScale.Crop
                         )
+                        if (isAnalyzingFood) {
+                            ShimmerOverlay(
+                                Modifier
+                                    .size(60.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                        }
                         // Close button
                         IconButton(
                             onClick = { onRemoveImage(uri) },

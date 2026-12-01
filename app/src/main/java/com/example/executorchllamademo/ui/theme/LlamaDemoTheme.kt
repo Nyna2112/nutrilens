@@ -17,13 +17,19 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// Base colors (unchanged across themes)
-val ColorPrimary = Color(0xFF4294F0)
-val ColorPrimaryDark = Color(0xFF3700B3)
-val ColorAccent = Color(0xFF03DAC5)
-val BtnEnabled = Color(0xFF007CBA)
-val BtnDisabled = Color(0xFFA2A4B6)
-val MessageBubbleSent = Color(0xFF007CBA)
+// Base colors (unchanged across themes): NutriLens food palette
+val ColorPrimary = Color(0xFF2E9E5B)      // leafy green
+val ColorPrimaryDark = Color(0xFF1B6E3E)
+val ColorAccent = Color(0xFFFF8A3D)       // warm orange
+val BtnEnabled = Color(0xFF2E9E5B)
+val BtnDisabled = Color(0xFFA9B5AD)
+val MessageBubbleSent = Color(0xFF2E9E5B)
+
+// Macro colors used by the nutrition ring chart (same in both themes)
+val MacroProtein = Color(0xFF7E57C2)      // violet
+val MacroCarbs = Color(0xFFFFA726)        // orange
+val MacroFat = Color(0xFFEC407A)          // pink
+val MacroFibre = Color(0xFF43A047)        // green
 
 // Theme-specific color definitions
 data class AppColors(
@@ -42,44 +48,68 @@ data class AppColors(
     val settingsSecondaryText: Color,
     val logsBackground: Color,
     val logsText: Color,
-    val isDark: Boolean
+    val isDark: Boolean,
+    // NutriLens additions
+    // Green -> lime (green -> orange mixes to a muddy brown in the middle)
+    val headerGradientStart: Color = ColorPrimary,
+    val headerGradientEnd: Color = Color(0xFF8BC34A),
+    val sentBubble: Color = MessageBubbleSent,
+    val card: Color = Color.White,
+    val cardBorder: Color = Color(0xFFE6DCCB),
+    val warningBackground: Color = Color(0xFFFFF1CC),
+    val warningText: Color = Color(0xFF7A4F00),
+    val urgentBackground: Color = Color(0xFFFDE2E1),
+    val urgentText: Color = Color(0xFF8E1B1B),
+    val mutedText: Color = Color(0xFF7C857F),
+    val ringTrack: Color = Color(0xFFEFE8DC),
 )
 
-// Dark theme colors (original app design)
+// Dark theme colors
 val DarkAppColors = AppColors(
-    navBar = Color(0xFF16293D),
-    statusBar = Color(0xFF16293D),
-    messageBubbleReceived = Color(0xFF081D2C),
-    messageBubbleSystem = Color(0xFF2A3A4A),
-    chatBackground = Color(0xFF16293D),
-    inputBackground = Color(0xFF081D2C),
+    navBar = Color(0xFF143224),
+    statusBar = Color(0xFF143224),
+    messageBubbleReceived = Color(0xFF1C2B23),
+    messageBubbleSystem = Color(0xFF233629),
+    chatBackground = Color(0xFF0F1A15),
+    inputBackground = Color(0xFF1C2B23),
     textOnNavBar = Color.White,
-    textOnBubble = Color.White,
+    textOnBubble = Color(0xFFECF3EE),
     textOnInput = Color.White,
-    settingsBackground = Color(0xFF16293D),
-    settingsRowBackground = Color(0xFF2A3A4A),
+    settingsBackground = Color(0xFF0F1A15),
+    settingsRowBackground = Color(0xFF233629),
     settingsText = Color.White,
-    settingsSecondaryText = Color(0xFFB0B0B0),
-    logsBackground = Color(0xFF121212),
+    settingsSecondaryText = Color(0xFFB0BEB4),
+    logsBackground = Color(0xFF0F1A15),
     logsText = Color.White,
-    isDark = true
+    isDark = true,
+    headerGradientStart = Color(0xFF1B6E3E),
+    headerGradientEnd = Color(0xFF4E8A2E),
+    sentBubble = Color(0xFF2E7D4F),
+    card = Color(0xFF1C2B23),
+    cardBorder = Color(0xFF2C4235),
+    warningBackground = Color(0xFF3D2E00),
+    warningText = Color(0xFFFFD873),
+    urgentBackground = Color(0xFF4A1414),
+    urgentText = Color(0xFFFFB4AB),
+    mutedText = Color(0xFF9AA8A0),
+    ringTrack = Color(0xFF2C4235),
 )
 
 // Light theme colors
 val LightAppColors = AppColors(
-    navBar = Color(0xFF4294F0),
-    statusBar = Color(0xFF4294F0),
-    messageBubbleReceived = Color(0xFFE8E8E8),
-    messageBubbleSystem = Color(0xFFE0E0E0),
-    chatBackground = Color(0xFFF5F5F5),
-    inputBackground = Color(0xFFE0E0E0),
+    navBar = Color(0xFF2E9E5B),
+    statusBar = Color(0xFF2E9E5B),
+    messageBubbleReceived = Color.White,
+    messageBubbleSystem = Color(0xFFF1EADF),
+    chatBackground = Color(0xFFFFF8EE),
+    inputBackground = Color(0xFFF3EDE3),
     textOnNavBar = Color.White,
-    textOnBubble = Color(0xFF1A1A1A),
-    textOnInput = Color(0xFF1A1A1A),
-    settingsBackground = Color(0xFFF5F5F5),
-    settingsRowBackground = Color(0xFFDCD7D7),
-    settingsText = Color(0xFF1A1A1A),
-    settingsSecondaryText = Color(0xFF666666),
+    textOnBubble = Color(0xFF1F2A24),
+    textOnInput = Color(0xFF1F2A24),
+    settingsBackground = Color(0xFFFFF8EE),
+    settingsRowBackground = Color(0xFFF1EADF),
+    settingsText = Color(0xFF1F2A24),
+    settingsSecondaryText = Color(0xFF66706A),
     logsBackground = Color.White,
     logsText = Color.Black,
     isDark = false
@@ -112,28 +142,32 @@ val Surface = Color(0xFFFFFFFF)
 private val LightColorScheme = lightColorScheme(
     primary = ColorPrimary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF4294F0),
-    onPrimaryContainer = Color.White,
+    primaryContainer = Color(0xFFCDEFD9),
+    onPrimaryContainer = Color(0xFF0B3D20),
     secondary = ColorAccent,
-    onSecondary = TextPrimary,
-    background = Color(0xFFF5F5F5),
-    onBackground = TextPrimary,
-    surface = Surface,
-    onSurface = TextPrimary,
-    surfaceVariant = Color(0xFFE8E8E8),
-    onSurfaceVariant = TextPrimary
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFFE0CC),
+    onSecondaryContainer = Color(0xFF5A2600),
+    background = Color(0xFFFFF8EE),
+    onBackground = Color(0xFF1F2A24),
+    surface = Color.White,
+    onSurface = Color(0xFF1F2A24),
+    surfaceVariant = Color(0xFFF1EADF),
+    onSurfaceVariant = Color(0xFF1F2A24)
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = ColorPrimary,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF16293D),
+    primary = Color(0xFF4CC47E),
+    onPrimary = Color(0xFF00391B),
+    primaryContainer = Color(0xFF1B6E3E),
     onPrimaryContainer = Color.White,
-    secondary = ColorAccent,
-    onSecondary = TextPrimary,
-    background = Color(0xFF121212),
+    secondary = Color(0xFFFFB07A),
+    onSecondary = Color(0xFF4A1F00),
+    secondaryContainer = Color(0xFF6B3410),
+    onSecondaryContainer = Color(0xFFFFDCC7),
+    background = Color(0xFF0F1A15),
     onBackground = Color.White,
-    surface = Color(0xFF1E1E1E),
+    surface = Color(0xFF1C2B23),
     onSurface = Color.White
 )
 

@@ -11,5 +11,7 @@ package com.example.executorchllamademo
 enum class MessageType {
     TEXT,
     IMAGE,
-    SYSTEM
+    SYSTEM,
+    /** Nutrition card with ring chart (see Message.meal). */
+    MEAL
 }

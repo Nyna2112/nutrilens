@@ -30,7 +30,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.animation.animateContentSize
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.Warning
+import com.example.executorchllamademo.ReplyParts
+import com.example.executorchllamademo.SafetyFilter
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,7 +59,6 @@ import coil.compose.AsyncImage
 import com.example.executorchllamademo.Message
 import com.example.executorchllamademo.MessageType
 import com.example.executorchllamademo.ui.theme.LocalAppColors
-import com.example.executorchllamademo.ui.theme.MessageBubbleSent
 import com.halilibo.richtext.commonmark.Markdown
 import com.halilibo.richtext.ui.CodeBlockStyle
 import com.halilibo.richtext.ui.RichTextStyle
@@ -63,7 +67,8 @@ import com.halilibo.richtext.ui.material3.RichText
 @Composable
 fun MessageItem(
     message: Message,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onShareMeal: ((Message) -> Unit)? = null
 ) {
     val configuration = LocalConfiguration.current
     val screenWidth = configuration.screenWidthDp.dp
@@ -73,6 +78,20 @@ fun MessageItem(
         MessageType.SYSTEM -> SystemMessage(message, maxBubbleWidth, modifier)
         MessageType.IMAGE -> ImageMessage(message, maxBubbleWidth, modifier)
         MessageType.TEXT -> TextMessage(message, maxBubbleWidth, modifier)
+        MessageType.MEAL -> {
+            val card = message.meal
+            if (card == null) {
+                TextMessage(message, maxBubbleWidth, modifier)
+            } else {
+                Row(modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    NutritionCard(
+                        card = card,
+                        maxWidth = screenWidth * 0.88f,
+                        onShare = onShareMeal?.let { share -> { share(message) } }
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -119,7 +138,7 @@ private fun ImageMessage(
     val appColors = LocalAppColors.current
     val isSent = message.isSent
     val arrangement = if (isSent) Arrangement.End else Arrangement.Start
-    val bubbleColor = if (isSent) MessageBubbleSent else appColors.messageBubbleReceived
+    val bubbleColor = if (isSent) appColors.sentBubble else appColors.messageBubbleReceived
 
     Row(
         modifier = modifier
@@ -156,8 +175,11 @@ private fun TextMessage(
     val appColors = LocalAppColors.current
     val isSent = message.isSent
     val arrangement = if (isSent) Arrangement.End else Arrangement.Start
-    val bubbleColor = if (isSent) MessageBubbleSent else appColors.messageBubbleReceived
+    val bubbleColor = if (isSent) appColors.sentBubble else appColors.messageBubbleReceived
     val textColor = if (isSent) Color.White else appColors.textOnBubble
+    // Sent bubbles have a flatter bottom-right corner, received ones bottom-left, like a chat tail.
+    val shape = if (isSent) RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp) else RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp)
+    val waiting = !isSent && (message.pending || (message.text.isEmpty() && message.thinkingContent.isEmpty()))
 
     Row(
         modifier = modifier
@@ -168,11 +190,9 @@ private fun TextMessage(
         Column(
             modifier = Modifier
                 .widthIn(max = maxWidth)
-                .background(
-                    color = bubbleColor,
-                    shape = RoundedCornerShape(12.dp)
-                )
+                .background(color = bubbleColor, shape = shape)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
+                .animateContentSize()
         ) {
             if (isSent) {
                 // User messages: plain text
@@ -182,6 +202,13 @@ private fun TextMessage(
                     letterSpacing = 0.sp,
                     color = textColor
                 )
+            } else if (waiting) {
+                // Loader while Llama is writing (food tips are not streamed token by token)
+                TypingIndicator(
+                    steps = if (message.pending) TIP_LOADER_STEPS else CHAT_LOADER_STEPS,
+                    textColor = textColor,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
             } else {
                 // Thinking block (collapsible, shown before response)
                 if (message.thinkingContent.isNotEmpty()) {
@@ -190,20 +217,48 @@ private fun TextMessage(
                         textColor = textColor
                     )
                 }
-                // Model responses: Markdown rendering
                 if (message.text.isNotEmpty()) {
-                    RichText(
-                        style = RichTextStyle(
-                            codeBlockStyle = CodeBlockStyle(
-                                textStyle = TextStyle(
-                                    fontSize = 14.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = textColor
+                    val parts = ReplyParts.of(message.text)
+                    // Allergy / vegetarian warnings first, in amber
+                    parts.warnings.forEach { warning ->
+                        CalloutBox(
+                            text = warning,
+                            background = appColors.warningBackground,
+                            textColor = appColors.warningText,
+                            icon = Icons.Filled.Warning
+                        )
+                    }
+                    if (parts.urgent) {
+                        // Emergency reply, in red
+                        CalloutBox(
+                            text = parts.body,
+                            background = appColors.urgentBackground,
+                            textColor = appColors.urgentText,
+                            icon = Icons.Filled.LocalHospital
+                        )
+                    } else if (parts.body.isNotEmpty()) {
+                        RichText(
+                            style = RichTextStyle(
+                                codeBlockStyle = CodeBlockStyle(
+                                    textStyle = TextStyle(
+                                        fontSize = 14.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = textColor
+                                    )
                                 )
                             )
+                        ) {
+                            Markdown(content = parts.body)
+                        }
+                    }
+                    if (parts.hasDisclaimer) {
+                        Text(
+                            text = SafetyFilter.DISCLAIMER,
+                            fontSize = 11.sp,
+                            fontStyle = FontStyle.Italic,
+                            color = appColors.mutedText,
+                            modifier = Modifier.padding(top = 6.dp)
                         )
-                    ) {
-                        Markdown(content = message.text)
                     }
                 }
             }
@@ -255,6 +310,27 @@ private fun TextMessage(
                 }
             }
         }
+    }
+}
+
+/** Coloured box with an icon, for warnings and emergency replies. */
+@Composable
+private fun CalloutBox(
+    text: String,
+    background: Color,
+    textColor: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector
+) {
+    Row(
+        modifier = Modifier
+            .padding(bottom = 6.dp)
+            .background(background, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(icon, contentDescription = null, tint = textColor, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = text, fontSize = 14.sp, color = textColor)
     }
 }
 

@@ -30,6 +30,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -170,15 +173,34 @@ fun ChatScreen(
         }
     }
 
+    // Renders a meal card image and opens the share sheet (WhatsApp etc.).
+    val shareMeal: (ShareCard.Data) -> Unit = { data ->
+        try {
+            ShareCard.share(context, data)
+        } catch (e: Exception) {
+            Log.e("ShareCard", "Share failed: ${e.message}", e)
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
+                modifier = Modifier.background(
+                    Brush.horizontalGradient(listOf(appColors.headerGradientStart, appColors.headerGradientEnd))
+                ),
                 title = {
-                    Text(
-                        text = "Chat with assistant",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column {
+                        Text(
+                            text = "NutriLens",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "On-device food assistant",
+                            fontSize = 11.sp,
+                            color = appColors.textOnNavBar.copy(alpha = 0.85f)
+                        )
+                    }
                 },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
@@ -193,8 +215,19 @@ fun ChatScreen(
                     Text(
                         text = viewModel.ramUsage,
                         color = appColors.textOnNavBar,
-                        fontSize = 14.sp
+                        fontSize = 12.sp
                     )
+                    // Share the latest meal (each nutrition card also has its own share button)
+                    val latest = viewModel.lastMeal
+                    if (latest != null && latest.items.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.shareCardData()?.let { shareMeal(it) } }) {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = "Share latest meal",
+                                tint = appColors.textOnNavBar
+                            )
+                        }
+                    }
                     // Model switcher button - only visible in LoRA mode
                     if (viewModel.isLoraMode) {
                         IconButton(onClick = { showModelSwitcherDialog = true }) {
@@ -214,7 +247,7 @@ fun ChatScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = appColors.navBar,
+                    containerColor = Color.Transparent,
                     titleContentColor = appColors.textOnNavBar
                 )
             )
@@ -247,7 +280,10 @@ fun ChatScreen(
                         items = viewModel.messages,
                         key = { message -> message.id }
                     ) { message ->
-                        MessageItem(message = message)
+                        MessageItem(
+                            message = message,
+                            onShareMeal = { m -> viewModel.shareDataFor(m)?.let { shareMeal(it) } }
+                        )
                     }
                 }
 
@@ -281,16 +317,7 @@ fun ChatScreen(
                 visible = meal != null && meal.items.isNotEmpty(),
                 selected = meal?.items?.firstOrNull()?.takeIf { it.grams == null }?.size,
                 enabled = !viewModel.isGenerating,
-                onSizeClick = { viewModel.resizeLastMeal(it) },
-                onShareClick = {
-                    viewModel.shareCardData()?.let { data ->
-                        try {
-                            ShareCard.share(context, data)
-                        } catch (e: Exception) {
-                            Log.e("ShareCard", "Share failed: ${e.message}", e)
-                        }
-                    }
-                }
+                onSizeClick = { viewModel.resizeLastMeal(it) }
             )
 
             // Chat input

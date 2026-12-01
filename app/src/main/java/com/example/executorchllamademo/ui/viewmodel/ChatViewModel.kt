@@ -20,6 +20,7 @@ import com.example.executorchllamademo.SafetyFilter
 import com.example.executorchllamademo.InputChecks
 import com.example.executorchllamademo.MealCalculator
 import com.example.executorchllamademo.MealAdvisor
+import com.example.executorchllamademo.MealCardData
 import com.example.executorchllamademo.PortionAnalyser
 import com.example.executorchllamademo.ProfileStore
 import com.example.executorchllamademo.ShareCard
@@ -184,7 +185,12 @@ private var pendingCaption: String? = null
                 .create()
             val type = object : TypeToken<ArrayList<Message>>() {}.type
             val savedMessages: ArrayList<Message>? = gson.fromJson(existingMsgJSON, type)
-            savedMessages?.let {
+            savedMessages?.let { saved ->
+                // A reply saved half-way (app closed while Llama was writing) must not show a loader forever.
+                saved.forEach { it.pending = false }
+                val it = saved.filterNot { m ->
+                    !m.isSent && m.messageType == MessageType.TEXT && m.text.isEmpty() && m.thinkingContent.isEmpty()
+                }
                 _messages.addAll(it)
                 promptID = _messages.maxOfOrNull { msg -> msg.promptID }?.plus(1) ?: 0
             }
@@ -785,6 +791,43 @@ private var pendingCaption: String? = null
         return lines.joinToString("\n")
     }
 
+    /** Share-card content per nutrition card message id (filled in once the advice is final). */
+    private val shareData = mutableMapOf<String, ShareCard.Data>()
+
+    private fun shareDataOf(header: String?, items: List<MealCalculator.Item>, advice: String) = ShareCard.Data(
+        title = MealCardData.splitHeader(header, items).first,
+        lines = items.map { MealCalculator.line(it) },
+        total = if (items.size > 1) "Total: ${MealCalculator.describe(MealCalculator.total(items))}" else null,
+        advice = advice,
+        disclaimer = SafetyFilter.DISCLAIMER
+    )
+
+    /**
+     * Adds the colourful nutrition card (or a plain note when there is no nutrition data).
+     * Returns the card message id, used to attach the share content later.
+     */
+    private fun addMealCard(header: String?, items: List<MealCalculator.Item>, advice: String): String {
+        if (items.isEmpty()) {
+            addAssistantMessage(mealCardText(header, items))
+            return ""
+        }
+        val msg = Message(mealCardText(header, items), false, MessageType.MEAL, promptID).apply {
+            meal = MealCardData.from(header, items)
+        }
+        _messages.add(msg)
+        promptID++
+        shareData[msg.id] = shareDataOf(header, items, advice)
+        return msg.id
+    }
+
+    /** Share content for one nutrition card (the per-card share button). */
+    fun shareDataFor(message: Message): ShareCard.Data? {
+        shareData[message.id]?.let { return it }
+        val card = message.meal ?: return null
+        // Card restored from saved chat history: share its numbers without the advice.
+        return ShareCard.Data(card.title, message.text.lines().filter { it.contains(" g): ") }, null, "", SafetyFilter.DISCLAIMER)
+    }
+
     /**
      * Nutrition card, then the advice: allergy/vegetarian warnings, verdict, goal note,
      * lighter swap (all deterministic) and Llama's one-sentence tip, ending with the disclaimer.
@@ -797,9 +840,9 @@ private var pendingCaption: String? = null
         question: String?,
         extraNotes: List<String> = emptyList()
     ) {
-        addAssistantMessage(mealCardText(header, items))
         val profile = profileStore.get(ProfileStore.APP_USER)
         val advice = MealAdvisor.advise(items, nutritionRepo.getAllEntries(), profile, question, unknownFood, extraNotes)
+        val cardId = addMealCard(header, items, advice.compose(null))
         val meal = LastMeal(header, items, unknownFood, question, extraNotes, tip = null, adviceText = advice.compose(null))
         lastMeal = meal
 
@@ -807,14 +850,17 @@ private var pendingCaption: String? = null
             addAssistantMessage(SafetyFilter.withDisclaimer(meal.adviceText))
             return
         }
+        // The tip is not streamed: a "writing a tip" loader shows until the final advice is ready.
         runLlama(
             FoodPromptBuilder.buildPrompt(tipLabel, question, profile.promptContext()),
             hasImages = false,
-            guardInput = question ?: tipLabel
+            guardInput = question ?: tipLabel,
+            showStreaming = false
         ) { raw ->
             val tip = FoodPromptBuilder.validateTip(raw)
             val text = advice.compose(tip)
             if (lastMeal === meal) lastMeal = meal.copy(tip = tip, adviceText = text)
+            if (cardId.isNotEmpty()) shareData[cardId] = shareDataOf(header, items, text)
             SafetyFilter.withDisclaimer(text)
         }
     }
@@ -850,24 +896,19 @@ private var pendingCaption: String? = null
         val items = meal.items.map { MealCalculator.Item(it.entry, size = size) }
         _messages.add(Message("Portion: ${size.label}", true, MessageType.TEXT, promptID))
         promptID++
-        addAssistantMessage(mealCardText(meal.header, items))
         val profile = profileStore.get(ProfileStore.APP_USER)
         val advice = MealAdvisor.advise(items, nutritionRepo.getAllEntries(), profile, meal.question, meal.unknownFood, meal.extraNotes)
         val text = advice.compose(meal.tip)
+        addMealCard(meal.header, items, text)
         addAssistantMessage(SafetyFilter.withDisclaimer(text))
         lastMeal = meal.copy(items = items, adviceText = text)
     }
 
-    /** What the Share button turns into an image card. */
+    /** What the top-bar Share button turns into an image card: the latest meal. */
     fun shareCardData(): ShareCard.Data? {
         val meal = lastMeal ?: return null
-        return ShareCard.Data(
-            title = meal.header ?: meal.items.joinToString(" + ") { it.entry.name },
-            lines = meal.items.map { MealCalculator.line(it) },
-            total = if (meal.items.size > 1) "Total: ${MealCalculator.describe(MealCalculator.total(meal.items))}" else null,
-            advice = meal.adviceText,
-            disclaimer = SafetyFilter.DISCLAIMER
-        )
+        if (meal.items.isEmpty()) return null
+        return shareDataOf(meal.header, meal.items, meal.adviceText)
     }
 
     /** A photo shared into the app (e.g. from WhatsApp). Optional caption becomes the question. */
@@ -996,8 +1037,15 @@ private var pendingCaption: String? = null
     /**
      * Runs Llama in the background and streams into a new assistant message.
      * [finish] turns the raw model output into the final text shown to the user.
+     * With [showStreaming] false the bubble shows a loader until [finish] has run.
      */
-    private fun runLlama(contextPrompt: String, hasImages: Boolean, guardInput: String, finish: (String) -> String) {
+    private fun runLlama(
+        contextPrompt: String,
+        hasImages: Boolean,
+        guardInput: String,
+        showStreaming: Boolean = true,
+        finish: (String) -> String
+    ) {
         Log.d("FoodPrompt", contextPrompt)
         val finalPrompt = if (currentSettingsFields.modelType == ModelType.LLAVA_1_5 && hasImages) {
             PromptFormat.getLlavaMultimodalUserPrompt().replace(PromptFormat.USER_PLACEHOLDER, contextPrompt)
@@ -1009,7 +1057,7 @@ private var pendingCaption: String? = null
         }
         shouldAddSystemPrompt = false
 
-        resultMessage = Message("", false, MessageType.TEXT, promptID)
+        resultMessage = Message("", false, MessageType.TEXT, promptID).apply { pending = !showStreaming }
         promptID++
         isInThinkingBlock = false
         _messages.add(resultMessage!!)
@@ -1046,6 +1094,7 @@ private var pendingCaption: String? = null
                 val index = _messages.indexOfLast { it === msg }
                 if (index >= 0) {
                     msg.setText(finish(msg.text))
+                    msg.pending = false
                     val updated = msg.copy()
                     _messages[index] = updated
                     resultMessage = updated

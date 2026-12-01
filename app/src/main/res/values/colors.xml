@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#4294F0</color>
-    <color name="colorPrimaryDark">#3700B3</color>
-    <color name="colorAccent">#03DAC5</color>
-    <color name="btn_enabled">#007CBA</color>
-    <color name="btn_disabled">#A2A4B6</color>
-    <color name="nav_bar">#16293D</color>
-    <color name="status_bar">#16293D</color>
+    <!-- NutriLens palette (matches ui/theme/LlamaDemoTheme.kt) -->
+    <color name="colorPrimary">#2E9E5B</color>
+    <color name="colorPrimaryDark">#1B6E3E</color>
+    <color name="colorAccent">#FF8A3D</color>
+    <color name="btn_enabled">#2E9E5B</color>
+    <color name="btn_disabled">#A9B5AD</color>
+    <color name="nav_bar">#143224</color>
+    <color name="status_bar">#1B6E3E</color>
+    <!-- Launcher icon gradient -->
+    <color name="icon_bg_start">#4FD08A</color>
+    <color name="icon_bg_end">#1B7A45</color>
 </resources>

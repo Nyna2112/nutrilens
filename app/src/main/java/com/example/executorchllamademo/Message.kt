@@ -48,6 +48,12 @@ class Message(
 
     var thinkingContent: String = ""
 
+    /** Nutrition card data, for [MessageType.MEAL] messages ([text] then holds a plain-text version). */
+    var meal: MealCardData? = null
+
+    /** True while Llama is still writing a reply whose raw tokens should not be shown (a loader is shown instead). */
+    var pending: Boolean = false
+
     fun appendText(text: String) {
         this.text += text
     }
@@ -72,6 +78,8 @@ class Message(
             it.tokensPerSecond = tokensPerSecond
             it.totalGenerationTime = totalGenerationTime
             it.thinkingContent = thinkingContent
+            it.meal = meal
+            it.pending = pending
         }
     }
 
