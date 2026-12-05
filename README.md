@@ -1,267 +1,127 @@
-# ExecuTorch LLM Android Demo App
+# NutriLens
 
-This app serves as a valuable resource to inspire your creativity and provide foundational code that you can customize and adapt for your particular use case.
+NutriLens is a food and nutrition assistant that runs fully on an Android phone. You send it a photo of your meal or a question, and it tells you what the food is, its calories, protein, carbs, fat and fibre, and gives a short tip. It works inside the app and through WhatsApp.
 
-Please dive in and start exploring our demo app today! We look forward to any feedback and are excited to see your innovative ideas.
+I built it for my Professional Experience Computing Project (MOD009764) at Anglia Ruskin University.
 
+Every reply ends with: **"This is general advice, not medical advice."** NutriLens does not diagnose anything or give medicine doses.
 
-## Key Concepts
-From this demo app, you will learn many key concepts such as:
-* How to prepare Llama models, build the ExecuTorch library, and model inferencing across delegates
-* Expose the ExecuTorch library via JNI layer
-* Familiarity with current ExecuTorch app-facing capabilities
+## What it can do
 
-The goal is for you to see the type of support ExecuTorch provides and feel comfortable with leveraging it for your use cases.
+- **Recognise food from a photo** using an on-device food classifier. If it is not sure (under 60%), it shows the top 3 guesses and lets you pick one.
+- **Show nutrition** for the portion you ate: typical portion, a size like "small", "large" or "half plate", or an exact amount like "300 g".
+- **Give a short tip** written by **Llama 3.2 1B Instruct**, running on the phone with **ExecuTorch** (XNNPACK backend).
+- **Personalise advice** with an on-device profile: goal (weight loss, diabetes-friendly, high protein), vegetarian, and allergies. For example, send "I'm allergic to nuts".
+- **Suggest a lighter swap** from the same type of food (for example fries → garden salad).
+- **Handle bad input safely:**
+  - non-food photos get "This looks like a non-food item"
+  - dark, too bright or blurry photos get a request for a clearer photo
+  - empty or very large files, and portions like 0 g or 20 kg, are rejected
+  - emergencies (e.g. "chest pain") are directed to emergency services
+  - questions about medicine doses or diagnosis are politely refused
+- **WhatsApp:** send a photo or a question to the WhatsApp number and get the same answer.
+- **Share:** share a photo from WhatsApp into the app, or share a nutrition card from the app to WhatsApp.
 
-## Supporting Models
-As a whole, the models that this app supports are (varies by delegate):
-* [Llama](https://github.com/pytorch/executorch/tree/main/examples/models/llama)
-      * Llama 3.2 Quantized 1B/3B
-      * Llama 3.2 1B/3B in BF16
-      * Llama Guard 3 1B
-      * Llama 3.1 8B
-      * Llama 3 8B
-      * Llama 2 7B
-* [LLaVA-1.5 vision model (only XNNPACK)](https://github.com/pytorch/executorch/tree/main/examples/models/llava)
-* [Qwen 3 0.6B, 1.7B, and 4B](https://github.com/pytorch/executorch/tree/main/examples/models/qwen3)
-* [Voxtral Mini 3B](https://github.com/pytorch/executorch/tree/main/examples/models/voxtral)
-* [Gemma 3 4B](https://github.com/pytorch/executorch/tree/main/examples/models/gemma3)
+All the health rules (verdicts, warnings, portions, swaps) are fixed rules with unit tests. Llama only writes one short sentence, and that sentence is checked before it is shown.
 
-## Building the APK
-First it’s important to note that by default, the app depends on [ExecuTorch library](https://central.sonatype.com/artifact/org.pytorch/executorch-android) on Maven Central. It uses the latest `org.pytorch:executorch-android` package, which comes with all the default kernel libraries (portable, quantized, optimized), LLM customized libraries, and XNNPACK backend.
+## How it works
 
-No modification is needed if you want to use the pre-built ExecuTorch library.
+```
+WhatsApp user → Meta Cloud API → FastAPI relay (laptop) → adb port forward → Android phone
+                                                                             (checks, classifiers, Llama)
+```
 
-However, you can build your own ExecuTorch Android library (an AAR file). Copy the file to `app/libs/executorch.aar`. In `gradle.properties` file, add a line `useLocalAar=true` so that gradle uses the local AAR file.
+- The **Android app** (Kotlin, Jetpack Compose) has the two vision models, the Llama model, and a small HTTP server on the phone (port 8080).
+- The **relay** (`relay/relay.py`, Python FastAPI) receives WhatsApp messages and passes them to the phone. It only formats the replies; all the food logic runs on the phone.
+- Health profiles are stored only on the phone. WhatsApp users are identified by a salted one-way hash, not their phone number.
 
-[This page](https://github.com/pytorch/executorch/blob/main/extension/android/README.md) contains the documentation for building the ExecuTorch Android library.
+## Project folders
 
-Currently ExecuTorch provides support across 4 delegates. Once you identify the delegate of your choice, select the README link to get a complete end-to-end instructions for environment set-up to exporting the models to build ExecuTorch libraries and apps to run on device:
+| Folder | What is in it |
+|---|---|
+| `app/` | The Android app (code, models in `app/src/main/assets/`, unit tests in `app/src/test/`) |
+| `relay/` | The WhatsApp relay and its tests |
+| `training/` | `food101_baseline.ipynb`: my Food-101 training experiment in Google Colab |
+| `docs/` | Notes on exporting models for different phone chips (from the original demo) |
 
-| Delegate      | Resource |
-| ------------- | ------------- |
-| XNNPACK (CPU-based library)  | [link](https://github.com/meta-pytorch/executorch-examples/blob/main/llm/android/LlamaDemo/docs/delegates/xnnpack_README.md) |
-| QNN (Qualcomm AI Accelerators)  | [link](https://github.com/meta-pytorch/executorch-examples/blob/main/llm/android/LlamaDemo/docs/delegates/qualcomm_README.md) |
-| MediaTek (MediaTek AI Accelerators)  | [link](https://github.com/meta-pytorch/executorch-examples/blob/main/llm/android/LlamaDemo/docs/delegates/mediatek_README.md)  |
-| Vulkan | [link](https://github.com/pytorch/executorch/blob/main/examples/vulkan/README.md) |
+## How to run it
 
+### 1. Get the Llama model onto the phone
+I followed Arm's learning path *"Build a customer support chatbot on Android with Llama and ExecuTorch"*. I exported Llama 3.2 1B Instruct to a 4-bit `.pte` file in WSL Ubuntu, then copied the model and tokenizer to the phone:
 
-## How to Use the App
-
-This section will provide the main steps to use the app, along with a code snippet of the ExecuTorch API.
-
-For loading the app, development, and running on device we recommend Android Studio:
-1. Open Android Studio and select "Open an existing Android Studio project" to open the directory containing this README.md file.
-2. Run the app (^R). This builds and launches the app on the phone.
-
-### Opening the App
-
-Below are the UI features for the app.
-
-Select the settings widget to get started with picking a model, its parameters and any prompts.
-<p align="center">
-<img src="https://raw.githubusercontent.com/pytorch/executorch/refs/heads/main/docs/source/_static/img/opening_the_app_details.png" style="width:800px">
-</p>
-
-
-
-### Push Model and Tokenizer Files to Device
-
-Before selecting a model and tokenizer in the app, you need to push these files to your Android device. Use the following commands to copy the model (`.pte`) and tokenizer files to the device:
-
-```sh
+```bash
 adb shell mkdir -p /data/local/tmp/llama
-adb push <your_model>.pte /data/local/tmp/llama
-adb push <your_tokenizer> /data/local/tmp/llama
+adb push llama3_1B_kv_sdpa_xnn_qe_4_64_1024_embedding_4bit.pte /data/local/tmp/llama/
+adb push tokenizer.model /data/local/tmp/llama/
 ```
 
-Replace `<your_model>.pte` with your exported model file and `<your_tokenizer>` with your tokenizer file (e.g., `tokenizer.bin` or `tokenizer.model`).
+### 2. Build and install the app
+On Windows, from the project folder in Git Bash (I used JDK 20; Android Studio's built-in Java 25 is too new for this Gradle version):
 
-### Select Models and Parameters
-
-Once you've selected the model, tokenizer, and model type you are ready to click on "Load Model" to have the app load the model and go back to the main Chat activity.
-<p align="center">
-      <img src="https://raw.githubusercontent.com/pytorch/executorch/refs/heads/main/docs/source/_static/img/settings_menu.png" style="width:300px">
-</p>
-
-
-
-Optional Parameters:
-* Temperature: Defaulted to 0, you can adjust the temperature for the model as well. The model will reload upon any adjustments.
-* System Prompt: More for the advanced user, without any formatting, you can enter in a system prompt. For example, "you are a travel assistant" or "give me a response in a few sentences".
-* User Prompt: More for the advanced user, if you would like to manually input a prompt then you can do so by modifying the `{{user prompt}}`. You can also modify the special tokens as well. Once changed then go back to the main Chat activity to send.
-
-#### ExecuTorch App API
-
-```java
-// Upon returning to the Main Chat Activity
-mModule = new LlmModule(
-            ModelUtils.getModelCategory(mCurrentSettingsFields.getModelType()),
-            modelPath,
-            tokenizerPath,
-            temperature,
-            dataPath);
-int loadResult = mModule.load();
+```bash
+JAVA_HOME="C:/Program Files/Java/jdk-20" ./gradlew installDebug
 ```
 
-* `modelCategory`: Indicates whether it’s a text-only or vision model
-* `modelPath`: Path to the .pte file
-* `tokenizerPath`: Path to the tokenizer file
-* `temperature`: Model parameter to adjust the randomness of the model’s output
-* `dataPath`: Path to one or a list of .ptd files
+Then open the app, go to Settings, pick the `.pte` file and `tokenizer.model`, set the model type to Llama 3 and press **Load Model**. Keep the app on the chat screen so the phone server is running.
 
-
-### User Prompt
-Once the model is successfully loaded, enter any prompt and click the send (i.e., generate) button to send it to the model.
-<p align="center">
-<img src="https://raw.githubusercontent.com/pytorch/executorch/refs/heads/main/docs/source/_static/img/load_complete_and_start_prompt.png" style="width:300px">
-</p>
-
-You can provide it more follow-up questions as well.
-<p align="center">
-<img src="https://raw.githubusercontent.com/pytorch/executorch/refs/heads/main/docs/source/_static/img/chat.png" style="width:300px">
-</p>
-
-#### ExecuTorch App API
-
-```java
-mModule.generate(prompt, sequence_length, MainActivity.this);
-```
-* `prompt`: User-formatted prompt
-* `sequence_length`: Number of tokens to generate in response to a prompt
-* `MainActivity.this`: Indicates that the callback functions (`onResult()`, `onStats()`) are present in this class.
-
-[*LLaVA-1.5: Only for XNNPACK delegate*]
-
-For LLaVA-1.5 implementation, select the exported LLaVA .pte and tokenizer file in the Settings menu and load the model. After this you can send an image from your gallery or take a live picture along with a text prompt to the model.
-
-<p align="center">
-<img src="https://raw.githubusercontent.com/pytorch/executorch/refs/heads/main/docs/source/_static/img/llava_example.png" style="width:300px">
-</p>
-
-
-### Output Generated
-To show completion of the follow-up question, here is the complete detailed response from the model.
-<p align="center">
-<img src="https://raw.githubusercontent.com/pytorch/executorch/refs/heads/main/docs/source/_static/img/chat_response.png" style="width:300px">
-</p>
-
-### Example Output
-
-#### Llama 3.2 1B
-
-
-https://github.com/user-attachments/assets/b28530a1-bec4-45a4-8e46-ee4eed39b5bb
-
-
-#### Llava - Llama 2 7b
-
-
-https://github.com/user-attachments/assets/161929b9-2b71-411a-9193-0b9eae7170a1
-
-
-#### Gemma 3 4B
-
-
-https://github.com/user-attachments/assets/5a57af00-22f7-473e-abdb-5aa9bb708b57
-
-
-#### Voxtral Mini 3B
-
-
-https://github.com/user-attachments/assets/9ce361ce-9a59-4f32-b29a-2b24cc1cb2f7
-
-
-#### ExecuTorch App API
-
-Ensure you have the following functions in your callback class that you provided in the `mModule.generate()`. For this example, it is `MainActivity.this`.
-```java
-  @Override
-  public void onResult(String result) {
-    //...result contains token from response
-    //.. onResult will continue to be invoked until response is complete
-  }
-
-  @Override
-  public void onStats(String stats) {
-    //... will be a json. See extension/llm/stats.h for the field definitions
-  }
-
+### 3. Run the WhatsApp relay (optional)
+```bash
+pip install -r relay/requirements.txt
+adb forward tcp:8080 tcp:8080
 ```
 
-## Instrumentation Tests
+Set these environment variables (from the Meta developer dashboard), then start the relay:
 
-The app includes instrumentation tests for sanity checking and UI workflow validation.
+| Variable | Meaning |
+|---|---|
+| `VERIFY_TOKEN` | Any secret word you also enter in Meta's webhook settings |
+| `WHATSAPP_TOKEN` | Access token from Meta (the temporary one expires after 24 hours) |
+| `PHONE_NUMBER_ID` | Your WhatsApp test number ID |
 
-### Available Tests
-
-1. **SanityCheck** - Basic model loading and generation test that verifies the LLM module can load a model and generate tokens.
-
-2. **UIWorkflowTest** - UI-based tests that simulate user interactions:
-   - `testModelLoadingWorkflow`: Tests the complete flow of selecting a model/tokenizer and loading it
-   - `testSendMessageAndReceiveResponse`: Tests sending a message and receiving a response from the model
-
-### Model Preparation
-
-The test model (`stories110M.pte`) and tokenizer (`tokenizer.model`) are **automatically downloaded** when you run the tests via Gradle. The download task runs before the instrumentation tests execute.
-
-If you want to manually prepare the model files, you can use the following commands:
-
-```sh
-# Install executorch python package first: https://docs.pytorch.org/executorch/stable/getting-started.html#installation
-
-curl -C - -Ls "https://huggingface.co/karpathy/tinyllamas/resolve/main/stories110M.pt" --output stories110M.pt
-curl -C - -Ls "https://raw.githubusercontent.com/karpathy/llama2.c/master/tokenizer.model" --output tokenizer.model
-
-# Create params.json file
-touch params.json
-echo '{"dim": 768, "multiple_of": 32, "n_heads": 12, "n_layers": 12, "norm_eps": 1e-05, "vocab_size": 32000}' > params.json
-
-# Export the model
-python -m executorch.extension.llm.export.export_llm base.checkpoint=stories110M.pt base.params=params.json model.dtype_override="fp16" export.output_name=stories110M.pte model.use_kv_cache=True
-
-# Push to device
-adb shell mkdir -p /data/local/tmp/llama
-adb push stories110M.pte /data/local/tmp/llama
-adb push tokenizer.model /data/local/tmp/llama
+```bash
+python relay/relay.py
 ```
 
-### Running Tests
+Expose port 8000 to the internet (I used a Cloudflare tunnel: `cloudflared tunnel --url http://localhost:8000`) and put `https://<your-tunnel>/webhook` as the callback URL in Meta's WhatsApp settings.
 
-The easiest way to run instrumentation tests is using model presets, which automatically download the model and tokenizer files:
-
-```sh
-# Run with stories model (default, smallest and fastest)
-./gradlew connectedCheck -PmodelPreset=stories
-
-# Run with Llama 3.2 1B model
-./gradlew connectedCheck -PmodelPreset=llama
-
-# Run with Qwen3 4B model
-./gradlew connectedCheck -PmodelPreset=qwen3
-
-# Run with custom model URLs
-./gradlew connectedCheck -PmodelPreset=custom \
-  -PcustomPteUrl=https://example.com/model.pte \
-  -PcustomTokenizerUrl=https://example.com/tokenizer.model
-
-# Skip model download (use existing files on device)
-./gradlew connectedCheck -PmodelPreset=stories -PskipModelDownload=true
+To test without WhatsApp:
+```bash
+cd relay
+python relay.py test-text "I had a burger and fries"
+python relay.py test path/to/photo.jpg "large"
 ```
 
-Available presets:
-| Preset | Model | Description |
-|--------|-------|-------------|
-| `stories` | stories110M | Tiny model for quick testing |
-| `llama` | Llama 3.2 1B | Production-quality Llama model |
-| `qwen3` | Qwen3 4B | Qwen3 model with INT8/INT4 quantization |
-| `custom` | User-provided | Specify custom URLs for model and tokenizer |
+## Tests
 
-Run a specific test class:
-```sh
-./gradlew connectedCheck -PmodelPreset=stories -Pandroid.testInstrumentationRunnerArguments.class=com.example.executorchllamademo.SanityCheck
-./gradlew connectedCheck -PmodelPreset=stories -Pandroid.testInstrumentationRunnerArguments.class=com.example.executorchllamademo.UIWorkflowTest
+```bash
+JAVA_HOME="C:/Program Files/Java/jdk-20" ./gradlew testDebugUnitTest
+cd relay && python -m unittest test_relay
 ```
 
-## Reporting Issues
-If you encountered any bugs or issues following this tutorial, please file a bug/issue here on [GitHub](https://github.com/pytorch/executorch/issues/new), or join our Discord [here](https://lnkd.in/gWCM4ViK).
+There are 83 Kotlin tests (74 for this project) and 19 Python tests. They cover the safety rules, food matching, input checks, portions, the health profile, swaps and the WhatsApp reply format.
+
+## Results
+
+- Llama 3.2 1B ran at about 12–14 tokens per second on my phone (Vivo V2060, Android 13).
+- A text answer through WhatsApp took about 5–10 seconds.
+- In my photo tests, all 12 non-food images were stopped from getting food guesses.
+- Food-101 baseline (MobileNetV2, 2 epochs, Google Colab T4): **61.9% top-1** and **85.8% top-5** accuracy on the test set. This model is an experiment and is not used in the app yet.
+
+## Limitations
+
+- The nutrition table only has 57 foods.
+- The app's food classifier was not trained by me, and my photo test set is small.
+- WhatsApp needs a laptop running the relay and a tunnel, plus the phone connected with adb.
+- This is a student project, not a medical device.
+
+## Credits
+
+- Based on Meta's **ExecuTorch Llama Android demo** (BSD licence).
+- **Llama 3.2** by Meta, used under the Llama 3.2 Community License.
+- **MobileNet v1** (TensorFlow) for the food/non-food check.
+- Nutrition values are based on **USDA FoodData Central**.
+- Dataset for the training experiment: **Food-101** (Bossard et al., 2014).
+
+## Use of AI tools
+
+I used Anthropic's **Claude Code** as a coding assistant during this project. It helped write the unit tests. I tested every phase on my phone, and checked the results. This is declared in my project report, following my university's AI policy.
