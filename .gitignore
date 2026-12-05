@@ -14,6 +14,6 @@ local.properties
 *.pte
 __pycache__/
 *.pyc
-
+*-log.txt
 
 *.bak
